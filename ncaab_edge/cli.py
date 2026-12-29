@@ -1,12 +1,14 @@
 """NCAAB predictor command line.
 
-    python -m ncaab_edge update
-    python -m ncaab_edge daily [--date YYYY-MM-DD]
-    python -m ncaab_edge matchup HOME AWAY [--neutral]
-    python -m ncaab_edge rankings [--top N]
-    python -m ncaab_edge tournament BRACKET.csv [-n SIMS]
-    python -m ncaab_edge teams [SEARCH]
-    python -m ncaab_edge lineup TEAM
+    ncaab update                     download new games, retrain
+    ncaab picks [-n 5] [--date D]    best bets: spreads, totals, moneylines
+    ncaab daily [--date D]           every game on a date
+    ncaab matchup HOME AWAY          one game in detail
+    ncaab record                     how logged predictions did
+    ncaab bankroll [AMOUNT]          bet sizing
+    ncaab alert [--install]          nightly pick notifications
+    ncaab bet / parlay / bets        bet tracker
+    ncaab rankings / tournament / lineup / teams
 
 Global options --out "Player" / --back "Player" (repeatable) override the
 automatic guess of which top players are unavailable.
@@ -16,9 +18,11 @@ Command-line interface (argument parsing and dispatch).
 import argparse
 
 
-from . import odds
+from . import alert, odds
 from .cmd_bets import cmd_bet, cmd_bets, cmd_parlay
-from .cmd_predict import cmd_daily, cmd_lineup, cmd_matchup, cmd_picks, cmd_rankings, cmd_teams, cmd_tournament
+from .cmd_predict import (cmd_bankroll, cmd_daily, cmd_lineup, cmd_matchup, cmd_picks,
+                          cmd_rankings, cmd_record, cmd_teams, cmd_tournament)
+from .slate import MIN_ML_EV, MIN_SPREAD_EDGE, MIN_TOTAL_EDGE
 from .market import VALUE_EDGE
 from .predictor import Predictor, update
 
@@ -59,9 +63,16 @@ def main(argv=None):
     pk = sub.add_parser('picks', help='Top N recommended bets for a date.')
     pk.add_argument('-n', type=int, default=5, help='How many picks (default 5)')
     pk.add_argument('--date', help='YYYY-MM-DD (default: today)')
-    pk.add_argument('--min-edge', type=float, default=3.0,
-                    help='Minimum model edge in points (default 3; smaller edges '
-                    'showed no reliable profit in backtests)')
+    pk.add_argument('--market', action='append', choices=['spread', 'total', 'ml'],
+                    help='Only these markets (repeatable; default all three)')
+    pk.add_argument('--min-edge', type=float, default=MIN_SPREAD_EDGE,
+                    help='Minimum spread edge in points (default %g; smaller edges '
+                    'showed no reliable profit in backtests)' % MIN_SPREAD_EDGE)
+    pk.add_argument('--min-total-edge', type=float, default=MIN_TOTAL_EDGE,
+                    help='Minimum over/under edge in points (default %g)' % MIN_TOTAL_EDGE)
+    pk.add_argument('--min-ml-ev', type=float, default=MIN_ML_EV,
+                    help='Minimum moneyline expected return, e.g. 0.03 = 3%%%% '
+                    '(default %g)' % MIN_ML_EV)
     pk.add_argument('--include-flagged', action='store_true',
                     help='Fill the list with picks that have warning signs if needed')
     bt = sub.add_parser('bet', help='Log a bet, e.g. bet "FSU +2" --price -109 '
@@ -87,6 +98,23 @@ def main(argv=None):
     bs.add_argument('--all', action='store_true', help='Show every bet')
     bs.add_argument('--last', type=int, default=25, help='Show the last N bets (default 25)')
     bs.add_argument('--delete', metavar='ID', help='Delete a bet by id')
+    rc = sub.add_parser('record', help='How the logged predictions did (grades finished games).')
+    rc.add_argument('--since', metavar='YYYY-MM-DD', help='Only games from this date on')
+    bk = sub.add_parser('bankroll', help='Show or set the bankroll used to size bets.')
+    bk.add_argument('amount', type=float, nargs='?', help='Set the starting bankroll')
+    bk.add_argument('--kelly', type=float, help='Fraction of full Kelly (default 0.25)')
+    bk.add_argument('--max-pct', type=float, help='Most to risk on one bet, %% of '
+                    'bankroll (default 3)')
+    al = sub.add_parser('alert', help='Check a day\'s picks and notify (for a nightly job).')
+    al.add_argument('--date', help='YYYY-MM-DD (default: tomorrow after 3 pm, else today)')
+    al.add_argument('-n', type=int, default=5, help='How many picks (default 5)')
+    al.add_argument('--always-notify', action='store_true',
+                    help='Notify even when nothing qualifies')
+    al.add_argument('--install', action='store_true',
+                    help='Run the alert every evening (macOS launchd)')
+    al.add_argument('--time', default='21:00', help='Time for --install, HH:MM (default 21:00)')
+    al.add_argument('--uninstall', action='store_true', help='Remove the nightly job')
+    al.add_argument('--status', action='store_true', help='Show whether the job is installed')
     lu = sub.add_parser('lineup', help='Show a team\'s top players and who is out.')
     lu.add_argument('team')
     s = sub.add_parser('teams', help='List team names/abbreviations.')
@@ -96,7 +124,42 @@ def main(argv=None):
     if args.cmd == 'update':
         update()
         return
+    if args.cmd == 'alert' and (args.install or args.uninstall or args.status):
+        return cmd_alert_setup(args)
+    if args.cmd == 'picks':
+        args.market = tuple(args.market or ('spread', 'total', 'ml'))
     odds.FORCE_REFRESH = args.refresh_odds
     pred = Predictor(auto_update=not args.no_update, out=args.out, back=args.back)
-    {'picks': cmd_picks, 'bet': cmd_bet, 'parlay': cmd_parlay, 'bets': cmd_bets, 'lineup': cmd_lineup, 'daily': cmd_daily, 'matchup': cmd_matchup, 'rankings': cmd_rankings,
-     'tournament': cmd_tournament, 'teams': cmd_teams}[args.cmd](args, pred)
+    {'picks': cmd_picks, 'bet': cmd_bet, 'parlay': cmd_parlay, 'bets': cmd_bets,
+     'lineup': cmd_lineup, 'daily': cmd_daily, 'matchup': cmd_matchup,
+     'rankings': cmd_rankings, 'tournament': cmd_tournament, 'teams': cmd_teams,
+     'record': cmd_record, 'bankroll': cmd_bankroll,
+     'alert': cmd_alert}[args.cmd](args, pred)
+
+
+def cmd_alert(args, pred):
+    from datetime import date
+    alert.run(pred, date.fromisoformat(args.date) if args.date else None, args.n,
+              args.always_notify)
+
+
+def cmd_alert_setup(args):
+    if args.uninstall:
+        print('Nightly alert removed.' if alert.uninstall() else 'No nightly alert was installed.')
+        return
+    if args.install:
+        try:
+            hour, minute = (int(x) for x in args.time.split(':'))
+            assert 0 <= hour < 24 and 0 <= minute < 60
+        except (ValueError, AssertionError):
+            raise SystemExit('Use --time HH:MM, e.g. --time 21:30.')
+        path = alert.install(hour, minute)
+        print('Nightly alert installed: runs every day at %02d:%02d (or when the Mac next '
+              'wakes, if it was asleep).' % (hour, minute))
+        print('  Job file: %s' % path)
+        print('  Reports:  %s/<date>.txt' % alert.ALERTS_DIR)
+        print('  Remove with: ncaab alert --uninstall')
+        return
+    when = alert.installed()
+    print('Nightly alert: %s' % ('installed, runs daily at %02d:%02d' % when if when
+                                 else 'not installed (ncaab alert --install)'))

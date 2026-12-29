@@ -9,7 +9,10 @@ Home folder, in order of preference:
 Inside it:
   data/     downloaded games, trained model, odds log, API key (rebuildable)
   cache/    raw API responses (safe to delete)
-  bets.csv  your bet log (personal; back it up)
+  bets.csv         your bet log (personal; back it up)
+  predictions.csv  every prediction made before tip-off, graded afterwards
+  settings.json    bankroll and bet-sizing settings
+  alerts/          nightly alert reports
 """
 import os
 from pathlib import Path
@@ -32,3 +35,6 @@ BETS_FILE = HOME / 'bets.csv'
 MODEL_PATH = DATA_DIR / 'model.joblib'
 PROFILES_PATH = DATA_DIR / 'profiles.csv'
 ROTATION_PATH = DATA_DIR / 'rotation.csv'
+PREDICTIONS_FILE = HOME / 'predictions.csv'   # every pre-game prediction, graded later
+SETTINGS_FILE = HOME / 'settings.json'         # bankroll and bet sizing
+ALERTS_DIR = HOME / 'alerts'                   # nightly alert reports and logs

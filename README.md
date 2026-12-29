@@ -1,16 +1,18 @@
 # ncaab-edge
 
 Predicts NCAA men's Division I basketball games and compares the predictions
-with sportsbook lines. It combines a model built from ESPN box scores with
-Bart Torvik's T-Rank predictions, adjusts for missing players, shows
-DraftKings, FanDuel and BetOnline lines, recommends bets and tracks your
-results.
+with sportsbook lines for spreads, totals (over/under) and moneylines. It
+combines a model built from ESPN box scores with Bart Torvik's T-Rank
+predictions, adjusts for missing players, shows DraftKings, FanDuel and
+BetOnline lines, recommends bets and sizes them, alerts you when lines post,
+and tracks both your bets and every prediction it makes.
 
 Inspired by [roclark/clarktech-ncaab-predictor](https://github.com/roclark/clarktech-ncaab-predictor).
 
-> **A betting tool, not a sure thing.** The best realistic result is winning
-> about 55-59% of spread bets. You need 52.4% to break even at -110, so even
-> good picks lose about 4 times in 10. Bet small and track your results.
+> **A betting tool, not a sure thing.** Over six seasons of backtests, picks
+> with a 3+ point edge won about 55% against the closing line, and one season
+> of the six came in below break-even. You need 52.4% to break even at -110,
+> so even good picks lose about 4 times in 10. Bet small and track results.
 
 ## Contents
 
@@ -32,7 +34,7 @@ git clone https://github.com/bkmorse/ncaab-edge.git
 cd ncaab-edge
 python3 -m venv .venv    # needs Python 3.10+; on a Mac use /opt/homebrew/bin/python3
 .venv/bin/pip install -e .
-.venv/bin/ncaab update                      # first run: ~10 min, downloads 2 seasons
+.venv/bin/ncaab update                      # first run: about an hour, downloads 6 seasons
 .venv/bin/ncaab picks                       # today's recommended bets
 ```
 
@@ -61,10 +63,12 @@ biggest against **opening** lines, so bet early.
 
 | When | Run | Why |
 |---|---|---|
-| Evening before, when lines post (BetOnline is usually first) | `ncaab --refresh-odds picks --date YYYY-MM-DD` | Best numbers of the day |
+| Once | `ncaab bankroll 500` and `ncaab alert --install` | Sizes every pick; checks lines every evening and notifies you |
+| Evening before, when lines post (BetOnline is usually first) | The alert does this, or `ncaab --refresh-odds picks --date YYYY-MM-DD` | Best numbers of the day |
 | Morning of the game | `ncaab picks` and check injury news | Override the absence guesses with `--out`/`--back` |
 | After you bet | `ncaab bet "TEAM +3.5" --price -110 --book BetOnline --stake 1` | Records the model's view at bet time |
 | Next day | `ncaab bets` | Settles results and shows whether you beat the closing line |
+| Every few weeks | `ncaab record` | How the model's live predictions are doing, compared with the backtest |
 
 If a pick depends on a player whose status is unknown, wait for news or skip it.
 
@@ -77,8 +81,9 @@ abbreviations, names or slugs, such as `fsu`, `"florida state"` or `PUR`. In
 ### Predictions
 
 ```
-ncaab picks                       # top 5 bets for today, ranked by expected profit
+ncaab picks                       # top 5 bets today (spreads, totals, moneylines), sized
 ncaab picks -n 10 --date 2026-12-30 --min-edge 4
+ncaab picks --market spread       # one market only (spread, total or ml; repeatable)
 ncaab daily                       # every D1 game today: pick, spread, win %, lines
 ncaab daily --value               # only games where model and line differ by 3+ pts
 ncaab matchup fsu syracuse        # one game in detail: lineups, every book, best bet
@@ -107,11 +112,56 @@ Both work with any command and can be repeated. Partial names work.
 ncaab matchup fsu syracuse --line "FanDuel: FSU +3" --line "BetOnline: SYR -2"
 ```
 
+### Bet sizing
+
+```
+ncaab bankroll 500                # set your bankroll; picks then shows a stake for each bet
+ncaab bankroll                    # current bankroll (start + settled profit since you set it)
+ncaab bankroll --kelly 0.2 --max-pct 2   # more cautious sizing
+```
+
+Stakes use a quarter of the Kelly criterion, which sizes each bet by how big
+its edge is, capped at 3% of the bankroll. Full Kelly maximizes long-run growth
+only if the edge estimates are exactly right; a quarter of it gives up a
+little growth for much smaller swings, and leaves room for the estimates being
+optimistic. The bankroll updates itself as bets settle.
+
+### Prediction log
+
+```
+ncaab record                      # grades finished games, then the record by market
+ncaab record --since 2027-01-01
+```
+
+Every time `picks`, `daily` or the alert looks at a game that hasn't started,
+the prediction and the best bet in each market are saved to `predictions.csv`
+(one row per game, first prediction with lines). `record` grades them after
+the games and compares the live results with the backtest, including how often
+the logged line beat the closing line. It shows a 95% range for each win rate:
+a few dozen bets can't confirm an edge, a few hundred start to.
+
+### Nightly alert
+
+```
+ncaab alert --install             # every evening at 9 pm (macOS); --time 21:30 to change
+ncaab alert                       # run it now (tomorrow's games after 3 pm, else today's)
+ncaab alert --status
+ncaab alert --uninstall
+```
+
+The alert runs `picks` for the next day, saves the report to
+`alerts/<date>.txt`, logs the predictions and shows a macOS notification when
+something qualifies. It uses launchd, macOS's built-in scheduler, so a run
+missed while the Mac was asleep happens when it wakes. Each run uses one odds
+refresh (3 credits).
+
 ### Bet tracker
 
 ```
 ncaab bet "Prairie View A&M +36.5" --price -110 --book BetOnline --stake 1
 ncaab bet "Duke -4.5" --vs unc --date 2027-01-10 --book FanDuel --stake 25
+ncaab bet "Duke over 151.5" --price -105 --book FanDuel     # total (or "Duke u151.5")
+ncaab bet "UNC ML" --price +160 --book BetOnline            # moneyline
 ncaab parlay "Prairie View A&M +36.5" "New Hampshire +36.5" --book FanDuel --stake 1
 ncaab bets                        # results; settles finished games automatically
 ncaab bets --all                  # every bet, not just the last 25
@@ -121,28 +171,31 @@ ncaab bets --delete 3             # remove a mistaken entry
 - **Price** defaults to -110 and **stake** to 1, so you can track in units.
 - **Parlays** are priced from each leg's current price at that book unless you pass `--price`. A pushed leg drops out.
 - **Each bet records the model's edge at the moment you log it.** Bets logged after tip-off record no edge, so the tracker can't flatter the model.
-- **CLV (closing line value)** is your line minus DraftKings' closing line for the same team. Positive means you got a better number than the market's final price. Over 30-50 bets, CLV is a better sign of a real edge than wins and losses, which are mostly luck over that span.
+- **CLV (closing line value)** is how many points better your number was than DraftKings' closing number for the same bet (spreads and totals). Positive means you got a better number than the market's final price. Over 30-50 bets, CLV is a better sign of a real edge than wins and losses, which are mostly luck over that span.
 
 ### Maintenance
 
 ```
 ncaab update                      # retrain now (otherwise automatic once per day)
 ncaab --no-update daily           # skip the daily retrain
-ncaab --refresh-odds picks        # fetch fresh FanDuel/BetOnline odds (1 credit)
+ncaab --refresh-odds picks        # fetch fresh FanDuel/BetOnline odds (3 credits)
 ```
 
 ## How it works
 
-1. **Data.** Every finished D1-vs-D1 game this season and last, from ESPN's
-   public JSON API: scores, team box scores, player box scores, and DraftKings
-   opening and closing lines.
+1. **Data.** Every finished D1-vs-D1 game of the last six seasons (2021-22
+   on; the 2020-21 COVID season is skipped), from ESPN's public JSON API:
+   scores, team box scores, player box scores and betting lines. Lines are
+   DraftKings opening and closing numbers from 2025-26 on, ESPN BET or other
+   books through ESPN's core odds API for 2023-24 and 2024-25, and a consensus
+   closing line before that.
 2. **Team profiles.** For each game, both teams are described only by games
    played *before* that date. The profile covers four factors, pace, raw and
    opponent-adjusted offensive and defensive efficiency, an SRS-style rating
    and strength of schedule. The adjustments come from a ridge least-squares fit.
 3. **Player availability.** A top-3 rotation player (ranked by average Game
-   Score) who logs no minutes counts as an absence. The model learned from
-   two seasons of absences that each one costs about 1.9 points.
+   Score) who logs no minutes counts as an absence, and the model learns what
+   each one costs (about 1.6 points for a typical top-3 player).
 4. **Bart Torvik.** Torvik's pre-game prediction for each game, from the free
    `<season>_super_sked.json` on barttorvik.com, is an input to the model.
    Finished games use only his *archived pre-game* prediction. The file's other
@@ -152,43 +205,62 @@ ncaab --refresh-odds picks        # fetch fresh FanDuel/BetOnline odds (1 credit
    them. Ridge has won each time. Games without a Torvik prediction, such as
    hypothetical matchups, power rankings and brackets, use an ESPN-only
    fallback model.
-6. **Betting.** Every retrain backtests the model against two seasons of
-   opening and closing lines, by edge size and spread size. `picks`, `daily`
-   and `matchup` use those cover rates and each book's price to estimate
-   expected profit.
+6. **Totals.** A second model predicts combined points from both teams'
+   pace and adjusted offense and defense, plus Torvik's projected score.
+7. **Moneylines.** The win probability comes from the predicted margin, then
+   is blended with the market's no-vig probability. The backtest picks how
+   much to trust the model: 25% model, 75% market. The model alone is too
+   confident to bet at face value.
+8. **Betting.** Every retrain backtests all three markets against six seasons
+   of lines, by edge size (and spread size). `picks`, `daily` and `matchup`
+   use those win rates and each book's price to estimate expected profit.
 
-`picks` requires a 3+ point edge, which is where the backtest showed reliable
-profit. It leaves out picks where the line moved 2+ points against that side
-since opening, or where the edge exists only because a player is assumed out.
-It also flags big spreads and notes whether Torvik agrees.
+`picks` requires a 3+ point edge on spreads and a backtested win rate of at
+least 53%, so a generous price alone can't make a pick. It leaves out picks
+where the line moved 2+ points against that side since opening, or where the
+edge exists only because a player is assumed out. It halves the stake on
+spreads of 20+ and notes whether Torvik agrees. Moneylines need 3%+ expected
+return and 300+ backtest bets showing a profit at that level.
 
 ## How good is it?
 
-Cross-validated over about 6,400 games (2025-26 and 2026-27). Each prediction
-uses only information available before tip-off.
+Cross-validated over 25,600 games in six seasons (2021-22 to 2026-27). Each
+prediction uses only information available before tip-off.
 
 **Accuracy (average miss in points):**
 
 | | Avg miss |
 |---|---|
-| ESPN-only model | 9.20 |
-| Torvik alone | 9.20 |
-| **Combined (what the tool uses)** | **9.04** |
-| Vegas opening line | 9.11 |
-| Vegas closing line | 8.97 |
+| Torvik alone | 8.95 |
+| **Combined model (what the tool uses)** | **8.85** |
+| Closing line | 8.79 |
 
-**Win rate betting the model's side against the spread** (break-even 52.4% at -110):
+**Spreads: win rate betting the model's side** (break-even 52.4% at -110;
+opening lines only exist from 2023-24 on):
 
 | Model vs line | At the opening line | At the closing line |
 |---|---|---|
-| 0-2 pts | 52.3% | 51.8% |
-| 2-3 pts | 54.3% | 51.1% |
-| 3-5 pts | 56.9% | 55.7% |
-| 5+ pts | 66.1% | 59.4% |
+| 0-2 pts | 51.1% (10,709) | 51.0% (16,364) |
+| 2-3 pts | 53.3% (2,860) | 50.7% (4,645) |
+| 3-5 pts | 56.1% (1,992) | 54.0% (3,555) |
+| 5+ pts | 62.6% (489) | 61.1% (858) |
 
-By spread size, with a 3+ point edge at the closing line, it won 56-58% on
-spreads under 20 (about 1,000 bets). On spreads of 20+ it was inconsistent:
-about 48% on 3-5 point edges and 57.5% on 5+ point edges (40 bets).
+**By season, 3+ point edges at the closing line:** 57.8%, 57.0%, 53.1%,
+51.2%, 57.2% and 54.8% (2021-22 to 2026-27, 250-900 bets each). The edge
+shows up in 5 of 6 seasons, but it varies a lot, and 2024-25 lost money.
+The two oldest seasons use consensus lines, which may be softer than a true
+close, so their numbers may flatter the model.
+
+**Totals: no edge.** Against closing totals the model's side won 50-51% at
+every edge size, and it misses by 13.1 points on average versus 12.9 for the
+closing total. Against opening totals, 4-6 point edges won 56.8% (1,779), but
+that didn't hold for bigger edges. `picks` effectively never recommends
+totals; `matchup` still shows the predicted total.
+
+**Moneylines: a small edge.** With the blend above, bets with an estimated
+3-6% expected return made +5.0% per bet (1,040 bets), 6-10% made +2.8%
+(357), and 10%+ made +7.5% (90). These are mostly underdogs, so results
+swing a lot.
 
 When the model disagrees with an opener, the line moves toward it about
 3 times as often as away.
@@ -203,11 +275,12 @@ weighting recent games more, and using last season's rating as a prior.
   (the usual setup), otherwise `~/.ncaab-edge`. Set `NCAAB_HOME` to use
   another folder. See `ncaab_edge/paths.py`.
 - **The Odds API (optional):** the free tier gives 500 credits a month. One
-  fetch costs 1 credit and covers every upcoming game for both books. To stay
-  within the limit, odds are reused for an hour, and each day may spend at most
-  credits left ÷ 30 (about 16). Past that, the last odds are shown with their
-  age. To add books, edit `DEFAULT_BOOKS` in `ncaab_edge/odds.py` (up to
-  10 books cost the same 1 credit).
+  fetch covers every upcoming game for both books in all three markets, and
+  costs 3 credits (1 per market). To stay within the limit, odds are reused
+  for an hour, and each day may spend at most credits left ÷ 30 (about 16
+  credits, or 5 refreshes). Past that, the last odds are shown with their age.
+  To add books, edit `DEFAULT_BOOKS` in `ncaab_edge/odds.py` (up to 10 books
+  cost the same). To save credits, drop a market from `MARKETS` there.
 - **Torvik:** free, no key. Downloaded at most every 6 hours.
 
 ## Files
@@ -219,6 +292,9 @@ weighting recent games more, and using last season's rating as a prior.
 | `pyproject.toml` | Package metadata, dependencies and the `ncaab` command |
 | `ncaab` | Launcher for running without installing |
 | `bets.csv` | **Your bet log.** Not in git and not backed up, so copy it somewhere safe now and then |
+| `predictions.csv` | The prediction log, graded by `ncaab record`. Personal; not in git |
+| `settings.json` | Bankroll and sizing settings. Not in git |
+| `alerts/` | Nightly alert reports and the job's log. Not in git |
 | `data/` | Downloaded game logs, trained model, team profiles, odds log, API key. Safe to delete and rebuild with `ncaab update` (except `odds_api_key`) |
 | `cache/` | Raw API responses. Safe to delete (the next run re-downloads them) |
 | `example-bracket.csv` | Example 64-team bracket for `tournament` (a fictional field built from the power rankings) |
@@ -228,10 +304,15 @@ weighting recent games more, and using last season's rating as a prior.
 | Module | What it does |
 |---|---|
 | `cli.py` | Command-line options; dispatches to the command modules |
-| `cmd_predict.py` | `daily`, `matchup`, `picks`, `rankings`, `tournament`, `lineup`, `teams` |
+| `cmd_predict.py` | `daily`, `matchup`, `picks`, `record`, `bankroll`, `rankings`, `tournament`, `lineup`, `teams` |
 | `cmd_bets.py` | `bet`, `parlay`, `bets` |
 | `predictor.py` | Training (`update`), the `Predictor` class, team-name lookup |
-| `market.py` | Lines, prices, odds math, edges and expected value |
+| `slate.py` | Evaluates a day's games in every market; the candidate bets behind `picks` |
+| `market.py` | Lines, prices, odds math, edges, expected value and Kelly stakes |
+| `lines.py` | Historical lines for training: DraftKings, ESPN's core odds API or consensus, by season |
+| `tracking.py` | The prediction log: recording, grading, results |
+| `settings.py` | Bankroll and sizing |
+| `alert.py` | The nightly alert and its launchd job |
 | `features.py` | Season-to-date team profiles and opponent-adjusted ratings |
 | `availability.py` | Player absences from box scores |
 | `model.py` | Model selection, training and the betting-line backtest |
@@ -239,7 +320,7 @@ weighting recent games more, and using last season's rating as a prior.
 | `odds.py` | The Odds API client with the credit budget |
 | `bets.py` | Bet log storage and settlement |
 | `data.py`, `espn.py` | ESPN game and player data, with an on-disk cache |
-| `paths.py` | Where data, cache, the model and the bet log live |
+| `paths.py` | Where data, cache, the model and the personal files live |
 
 ## Development
 
@@ -254,8 +335,9 @@ GitHub Actions runs both on every push, on Python 3.10-3.14
 
 ## Caveats
 
-- **Backtests aren't guarantees.** 56% against closing lines is unusually
-  strong, and markets adapt. Track real results with `bets` before trusting it.
+- **Backtests aren't guarantees.** 55% against closing lines is unusually
+  strong, it varied from 51% to 58% by season, and markets adapt. `ncaab
+  record` tracks the live results: trust those over the backtest.
 - **Big spreads (20+)** have the least backtest data, and late garbage-time
   scoring often decides them. Keep those stakes smaller.
 - **Injuries are guessed** from who missed the last game. That's right about

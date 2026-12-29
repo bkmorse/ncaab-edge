@@ -9,6 +9,9 @@ cache/
 
 # Personal: your bet log
 bets.csv
+predictions.csv
+settings.json
+alerts/
 
 .DS_Store
 

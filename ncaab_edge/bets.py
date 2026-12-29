@@ -1,9 +1,15 @@
 """Bet log: record bets, settle them from ESPN final scores, track results.
 
-Stored in bets.csv in the ncaab-edge home folder (see paths.py), outside data/. Lines are from the bet team's point of view
-("SYR -2.5" = Syracuse giving 2.5). Closing line value (CLV) compares your
-number to DraftKings' closing line (via ESPN) for the same team:
-positive = you got a better number than the close.
+Stored in bets.csv in the ncaab-edge home folder (see paths.py), outside
+data/. Three markets (the ``market`` column; blank means spread):
+  spread: line from the bet team's point of view ("SYR -2.5" = Syracuse
+          giving 2.5)
+  total:  line is the over/under, side is 'over' or 'under'; the team just
+          identifies the game
+  ml:     moneyline on the team; line is unused
+Closing line value (CLV) compares your number to DraftKings' closing number
+(via ESPN), in points, for spreads and totals: positive = you got a better
+number than the close.
 """
 import csv
 import json
@@ -15,7 +21,7 @@ from .paths import BETS_FILE, DATA_DIR
 FIELDS = ['id', 'placed_at', 'game_id', 'game_date', 'team_id', 'opp_id',
           'team_home', 'neutral', 'line', 'price', 'stake', 'book', 'model_margin', 'edge',
           'model', 'status', 'team_pts', 'opp_pts', 'profit', 'close_line', 'clv',
-          'note', 'kind', 'legs']
+          'note', 'kind', 'legs', 'market', 'side']
 
 
 def load():
@@ -67,6 +73,15 @@ def _closing_line(game_id, team_home):
     return home_close if team_home else -home_close
 
 
+def _closing_total(game_id):
+    """DraftKings closing over/under (None if unavailable)."""
+    pc = (espn.summary(game_id) or {}).get('pickcenter') or []
+    try:
+        return float(str(pc[0]['total']['over']['close']['line']).lstrip('ou'))
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
 def decimal(price):
     """American odds -> decimal payout multiplier (-110 -> 1.909)."""
     price = float(price)
@@ -99,12 +114,23 @@ def _settle_leg(r, boards):
     comp = event['competitions'][0]
     pts = {c['team']['id']: int(c['score']) for c in comp['competitors']}
     tp, op = pts[r['team_id']], pts[r['opp_id']]
-    cover = tp - op + float(r['line'])
     r['team_pts'], r['opp_pts'] = tp, op
-    close = _closing_line(r['game_id'], str(r['team_home']) == '1')
-    if close is not None:
-        r['close_line'] = close
-        r['clv'] = '%+.1f' % (float(r['line']) - close)
+    market = r.get('market') or 'spread'
+    if market == 'ml':
+        return 'won' if tp > op else 'lost'
+    if market == 'total':
+        over = r.get('side') == 'over'
+        cover = (tp + op - float(r['line'])) * (1 if over else -1)
+        close = _closing_total(r['game_id'])
+        if close is not None:  # over: a lower number than the close is better
+            r['close_line'] = close
+            r['clv'] = '%+.1f' % ((close - float(r['line'])) * (1 if over else -1))
+    else:
+        cover = tp - op + float(r['line'])
+        close = _closing_line(r['game_id'], str(r['team_home']) == '1')
+        if close is not None:
+            r['close_line'] = close
+            r['clv'] = '%+.1f' % (float(r['line']) - close)
     return 'won' if cover > 0 else ('lost' if cover < 0 else 'push')
 
 

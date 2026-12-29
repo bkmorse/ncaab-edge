@@ -1,0 +1,210 @@
+"""Evaluate a day's upcoming games in every market: spread, total, moneyline.
+
+``evaluate`` is shared by `picks`, `daily`, `alert` and the prediction log,
+so all of them see the same numbers. ``candidates`` turns the evaluation
+into bets worth considering, with the warning flags `picks` shows.
+"""
+from datetime import date
+
+import numpy as np
+
+from . import espn, odds, torvik, tracking
+from .market import (all_lines, all_moneylines, all_totals, best_line, best_moneyline,
+                     best_total, bet_view, market_line, stake_for)
+
+# Default thresholds (overridable on the command line). Smaller edges showed
+# no reliable profit in backtests.
+MIN_SPREAD_EDGE = 3.0      # points
+MIN_TOTAL_EDGE = 4.0       # points
+MIN_ML_EV = 0.03           # expected return per bet
+MIN_ML_HISTORY = 300       # backtest bets needed at that estimated EV to trust it
+# Spreads and totals: the backtest win rate itself must beat a coin flip by
+# this much, so a generous price alone (say +105) can't make a pick.
+MIN_RATE = 0.53
+BIG_SPREAD = 20            # spreads this big get half stakes (thin backtests)
+
+
+def upcoming_games(pred, day):
+    """[(event, comp, home_id, away_id)] for D1 games on ``day`` not yet started."""
+    rows = []
+    for event in espn.scoreboard(day):
+        comp = event['competitions'][0]
+        sides = {c['homeAway']: c for c in comp['competitors']}
+        if set(sides) != {'home', 'away'} or event['status']['type'].get('state') != 'pre':
+            continue
+        hid, aid = sides['home']['team']['id'], sides['away']['team']['id']
+        if hid in pred.profiles.index and aid in pred.profiles.index:
+            rows.append((event, comp, hid, aid))
+    return rows
+
+
+def evaluate(pred, day, log=True):
+    """One dict per upcoming game with the model's view of every market.
+
+    Keys: event, comp, hid, aid, hname, aname, neutral, game, margin,
+    win_prob, healthy_margin, torvik, torvik_total, used_tv, total, used_tt,
+    spread (best spread bet dict or None), total_pick, ml.
+    With ``log`` the predictions are saved to the prediction log.
+    """
+    rows = upcoming_games(pred, day)
+    if not rows:
+        return []
+    mk = odds.markets([day]) if day >= date.today() else {'spreads': {}, 'totals': {}, 'h2h': {}}
+    events = [r[0] for r in rows]
+    tv_map = torvik.upcoming(day, events, pred.teams)
+    tt_map = torvik.upcoming.totals
+    tv = np.array([tv_map.get(e['id'], np.nan) for e in events], dtype=float)
+    tt = np.array([tt_map.get(e['id'], np.nan) for e in events], dtype=float)
+    home, away = [r[2] for r in rows], [r[3] for r in rows]
+    neutral = [bool(r[1].get('neutralSite')) for r in rows]
+    margins, probs = pred.predict(home, away, neutral, torvik_margin=tv)
+    used_tv = pred.used_torvik.copy()
+    healthy, _ = pred.predict(home, away, neutral, use_availability=False, torvik_margin=tv)
+    totals, used_tt = pred.predict_total(home, away, neutral, torvik_total=tt)
+
+    out = []
+    for i, (event, comp, hid, aid) in enumerate(rows):
+        hname, aname = pred.name(hid), pred.name(aid)
+        g = {'event': event, 'comp': comp, 'hid': hid, 'aid': aid, 'hname': hname,
+             'aname': aname, 'neutral': neutral[i], 'day': day,
+             'game': '%s %s %s' % (aname, 'vs' if neutral[i] else 'at', hname),
+             'margin': float(margins[i]), 'win_prob': float(probs[i]),
+             'healthy_margin': float(healthy[i]), 'torvik': float(tv[i]),
+             'torvik_total': float(tt[i]), 'used_tv': bool(used_tv[i]),
+             'model': 'ESPN+Torvik' if used_tv[i] else 'ESPN only',
+             'total': float(totals[i]) if totals is not None else None,
+             'used_tt': bool(used_tt[i]) if totals is not None else False}
+        pred.cur_ats = pred.bundle if used_tv[i] else pred.bundle.get('fallback', pred.bundle)
+        g['spread'] = best_line(pred, margins[i], all_lines(event['id'], comp, mk['spreads']))
+        if g['spread']:
+            g['spread']['side_text'] = bet_view(pred, margins[i], g['spread']['line'],
+                                                hname, aname)[1]
+            g['spread']['bundle'] = pred.cur_ats
+        g['total_pick'] = best_total(pred.totals_bundle(g['used_tt']), g['total'],
+                                     all_totals(event['id'], comp, mk)) \
+            if g['total'] is not None else None
+        g['ml'] = best_moneyline(pred.ml_calibration(g['used_tv']), float(probs[i]),
+                                 all_moneylines(event['id'], comp, mk))
+        out.append(g)
+    if log:
+        tracking.record(out)
+    return out
+
+
+def _spread_flags(pred, g):
+    """(flags, major) warning signs for the model's spread bet."""
+    best = g['spread']
+    home_side = best['edge'] >= 0
+    flags, major = [], False
+    cur, opening = market_line(g['comp'])
+    if cur is not None and opening is not None:
+        # home_line rising = market moving toward the away team
+        against = (opening - cur) if home_side else (cur - opening)
+        if against <= -1.5:
+            flags.append('line moved %.1f pts AGAINST this side since opening' % -against)
+            major = major or against <= -2
+        elif against >= 1.5:
+            flags.append('line moved %.1f pts toward this side since opening (good sign)'
+                         % against)
+    h_edge = g['healthy_margin'] + best['line']
+    if (h_edge >= 0) != home_side or abs(h_edge) < 3 <= abs(best['edge']):
+        outs = ['%s (%s)' % (r.player, pred.teams[r.team_id]['abbreviation'])
+                for tid in (g['hid'], g['aid']) for r in pred.lineup(tid).itertuples() if r.out]
+        flags.append('edge depends on %s being out (%.1f pts if everyone plays)'
+                     % (', '.join(outs) or 'absences',
+                        abs(h_edge) if (h_edge >= 0) == home_side else -abs(h_edge)))
+        major = True
+    if np.isfinite(g['torvik']):
+        tv_edge = g['torvik'] + best['line']
+        flags.append('Torvik agrees' if (tv_edge >= 0) == home_side
+                     else 'Torvik disagrees (alone he\'d take the other side)')
+    if abs(best['line']) >= 20:
+        flags.append('big spread: backtests are thinner and noisier here')
+    return flags, major
+
+
+def qualifies(g, market, min_spread=MIN_SPREAD_EDGE, min_total=MIN_TOTAL_EDGE,
+              min_ml=MIN_ML_EV):
+    """Whether a game's best bet in ``market`` passes the thresholds (ignoring
+    warning flags)."""
+    if market == 'spread':
+        b = g['spread']
+        return bool(b and b['ev'] > 0 and abs(b['edge']) >= min_spread and
+                    b['rate'] >= MIN_RATE)
+    if market == 'total':
+        b = g['total_pick']
+        return bool(b and b['ev'] > 0 and b['edge'] >= min_total and b['rate'] >= MIN_RATE)
+    b = g['ml']
+    return bool(b and b['ev'] >= min_ml and (b['hist_roi'] or 0) > 0 and
+                b['hist_n'] >= MIN_ML_HISTORY)
+
+
+def candidates(pred, games, sizing, markets=('spread', 'total', 'ml'),
+               min_spread=MIN_SPREAD_EDGE, min_total=MIN_TOTAL_EDGE, min_ml=MIN_ML_EV):
+    """Bets worth considering, each a dict with market, label, price, book,
+    ev, prob, stake, flags, major and a `bet` command to log it.
+
+    A spread and a moneyline on the same game are near-duplicates, so only
+    the better of the two is kept; a total on the same game is separate.
+    """
+    out = []
+    for g in games:
+        per_game = []
+        if 'spread' in markets and qualifies(g, 'spread', min_spread=min_spread):
+            b = g['spread']
+            flags, major = _spread_flags(pred, g)
+            team = b['side_text'].rsplit(' ', 1)[0]
+            fav = g['hname'] if g['margin'] >= 0 else g['aname']
+            per_game.append({
+                'market': 'spread', 'label': b['side_text'], 'bet': b['side_text'],
+                'price': b['price'], 'book': b['book'], 'ev': b['ev'], 'prob': b['rate'],
+                'break_even': b['break_even'], 'flags': flags, 'major': major, 'g': g,
+                'why': 'Model (%s): %s by %.1f -> edge %.1f pts | est. cover %.1f%% vs '
+                       '%.1f%% needed' % (g['model'], fav, abs(g['margin']), abs(b['edge']),
+                                          100 * b['rate'], 100 * b['break_even']),
+                'team': team})
+        if 'ml' in markets and qualifies(g, 'ml', min_ml=min_ml):
+            b = g['ml']
+            team = g['hname'] if b['side'] == 'home' else g['aname']
+            flags = ['backtest: %+.1f%% per bet on %d bets with this estimated EV'
+                     % (100 * b['hist_roi'], b['hist_n'])]
+            per_game.append({
+                'market': 'ml', 'label': '%s ML' % team, 'bet': '%s ML' % team,
+                'price': b['price'], 'book': b['book'], 'ev': b['ev'], 'prob': b['prob'],
+                'break_even': b['break_even'], 'flags': flags, 'major': False, 'g': g,
+                'why': 'Model (%s): %s win chance %.1f%% (market %.1f%%, model alone %.1f%%) '
+                       'vs %.1f%% needed' % (
+                           g['model'], team, 100 * b['prob'], 100 * b['market_prob'],
+                           100 * (g['win_prob'] if b['side'] == 'home' else 1 - g['win_prob']),
+                           100 * b['break_even']),
+                'team': team})
+        if len(per_game) > 1:   # spread and moneyline: keep the better one
+            per_game = [max(per_game, key=lambda c: (not c['major'], c['ev']))]
+        if 'total' in markets and qualifies(g, 'total', min_total=min_total):
+            b = g['total_pick']
+            label = '%s %g' % (b['side'].capitalize(), b['line'])
+            flags = []
+            if np.isfinite(g['torvik_total']):
+                agrees = (g['torvik_total'] - b['line'] >= 0) == (b['side'] == 'over')
+                flags.append('Torvik agrees (projects %.0f)' % g['torvik_total'] if agrees else
+                             'Torvik disagrees (projects %.0f)' % g['torvik_total'])
+            per_game.append({
+                'market': 'total', 'label': label,
+                'bet': '%s %s %g' % (g['hname'], b['side'], b['line']),
+                'price': b['price'], 'book': b['book'], 'ev': b['ev'], 'prob': b['rate'],
+                'break_even': b['break_even'], 'flags': flags, 'major': False, 'g': g,
+                'why': 'Model total %.1f vs %g -> edge %.1f pts | est. %.1f%% vs %.1f%% needed'
+                       % (g['total'], b['line'], b['edge'], 100 * b['rate'],
+                          100 * b['break_even']),
+                'team': g['hname']})
+        out += per_game
+    for c in out:
+        c['stake'], c['stake_pct'] = stake_for(c['prob'], c['price'], sizing)
+        if c['market'] == 'spread' and abs(c['g']['spread']['line']) >= BIG_SPREAD:
+            c['stake_pct'] /= 2
+            if c['stake'] is not None:
+                c['stake'] = round(c['stake'] / 2, 2 if c['stake'] < 40 else 0)
+            c['flags'] = [f + ' (half stake)' if f.startswith('big spread') else f
+                          for f in c['flags']]
+    out.sort(key=lambda c: (c['major'], -c['ev']))
+    return out

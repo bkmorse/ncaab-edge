@@ -79,3 +79,28 @@ def test_delete(ledger):
     assert ledger.load() == []
     with pytest.raises(SystemExit):
         ledger.delete('99')
+
+
+def test_parse_bet_forms():
+    from ncaab_edge.cmd_bets import parse_bet
+    assert parse_bet('SYR -2.5') == ('SYR', 'spread', '', -2.5)
+    assert parse_bet('Florida State pk') == ('Florida State', 'spread', '', 0.0)
+    assert parse_bet('SYR ML') == ('SYR', 'ml', '', 0.0)
+    assert parse_bet('Prairie View A&M over 145.5') == ('Prairie View A&M', 'total', 'over', 145.5)
+    assert parse_bet('SYR u139') == ('SYR', 'total', 'under', 139.0)
+    with pytest.raises(SystemExit):
+        parse_bet('SYR to win big')
+
+
+def test_totals_and_moneylines_settle(ledger, monkeypatch):
+    monkeypatch.setattr(bets, '_closing_total', lambda gid: 146.5)
+    ledger.add(**dict(single('g1', 147.5), market='total', side='over'))    # 150 total: won
+    ledger.add(**dict(single('g1', 150), market='total', side='under'))     # push
+    ledger.add(**dict(single('g2', 0, price=+150), market='ml'))           # team 1 lost
+    ledger.add(**dict(single('g1', 0, price=-200), market='ml'))           # team 1 won
+    assert ledger.settle() == 4
+    over, push, ml_lost, ml_won = ledger.load()
+    assert over['status'] == 'won' and over['clv'] == '-1.0'  # took 147.5, closed 146.5
+    assert push['status'] == 'push'
+    assert ml_lost['status'] == 'lost' and float(ml_lost['profit']) == -10
+    assert ml_won['status'] == 'won' and float(ml_won['profit']) == pytest.approx(5.0)

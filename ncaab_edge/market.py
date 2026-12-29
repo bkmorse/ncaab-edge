@@ -3,7 +3,7 @@ import re
 
 import numpy as np
 
-from . import model
+from . import lines, model
 
 
 def fmt_pct(p):
@@ -133,3 +133,145 @@ def parse_line(pred, text, hid, aid):
     if tid == aid:
         return -num
     raise SystemExit('"%s" is not in this game.' % m.group(1))
+
+
+# --------------------------------------------------------------------------
+# Totals (over/under)
+# --------------------------------------------------------------------------
+def _odds0(comp):
+    return (comp.get('odds') or [{}])[0] or {}
+
+
+def dk_total(comp):
+    """(total, over_price, under_price, opening_total) from ESPN (DraftKings),
+    or None when no total is posted."""
+    o = _odds0(comp)
+    if o.get('overUnder') is None:
+        return None
+    over = (o.get('total') or {}).get('over') or {}
+    under = (o.get('total') or {}).get('under') or {}
+
+    def price(x, fallback):
+        v = lines._num((x.get('close') or {}).get('odds'))
+        v = v if np.isfinite(v) else lines._num(fallback)
+        return float(v) if np.isfinite(v) else None
+    opening = lines._num((over.get('open') or {}).get('line'))
+    return (float(o['overUnder']), price(over, o.get('overOdds')),
+            price(under, o.get('underOdds')), opening if np.isfinite(opening) else None)
+
+
+def all_totals(event_id, comp, mk):
+    """[(book, total, over_price, under_price)]: DraftKings + Odds API books."""
+    out = []
+    dk = dk_total(comp)
+    if dk:
+        out.append(('DraftKings',) + dk[:3])
+    for book, (line, op, up) in sorted(mk.get('totals', {}).get(event_id, {}).items()):
+        if book != 'DraftKings':
+            out.append((book, line, op, up))
+    return out
+
+
+def best_total(bundle, total, lines_):
+    """Best over/under bet on the model's side, by backtested expected value.
+
+    bundle: the totals model's bundle (its 'ats' holds the backtest).
+    Returns a dict (side 'over'/'under', edge in points toward that side) or None.
+    """
+    if not lines_ or bundle is None:
+        return None
+    over_side = np.mean([total - l for _, l, _, _ in lines_]) >= 0
+    best = None
+    for book, line, op, up in lines_:
+        edge = total - line
+        if (edge >= 0) != over_side:
+            continue
+        price = op if over_side else up
+        rate, _ = model.cover_rate(bundle, edge, line, 'close')
+        rate = rate if rate is not None else 0.5
+        ev = rate * american_to_profit(price) - (1 - rate)
+        cand = {'book': book, 'line': line, 'edge': abs(edge), 'price': price,
+                'side': 'over' if over_side else 'under', 'rate': rate, 'ev': ev,
+                'break_even': break_even(price)}
+        if best is None or ev > best['ev'] or \
+           (ev == best['ev'] and abs(edge) > best['edge']):
+            best = cand
+    return best
+
+
+# --------------------------------------------------------------------------
+# Moneylines
+# --------------------------------------------------------------------------
+def dk_moneyline(comp):
+    """(home_price, away_price) from ESPN (DraftKings), or None."""
+    o = _odds0(comp)
+    ml = o.get('moneyline') or {}
+    out = []
+    for side in ('home', 'away'):
+        v = lines._num(((ml.get(side) or {}).get('close') or {}).get('odds'))
+        if not np.isfinite(v):
+            v = lines._num((o.get(side + 'TeamOdds') or {}).get('moneyLine'))
+        out.append(float(v) if np.isfinite(v) else None)
+    return tuple(out) if None not in out else None
+
+
+def all_moneylines(event_id, comp, mk):
+    """[(book, home_price, away_price)]: DraftKings + Odds API books."""
+    out = []
+    dk = dk_moneyline(comp)
+    if dk:
+        out.append(('DraftKings',) + dk)
+    for book, (hp, ap) in sorted(mk.get('h2h', {}).get(event_id, {}).items()):
+        if book != 'DraftKings':
+            out.append((book, float(hp), float(ap)))
+    return out
+
+
+def best_moneyline(calibration, p_home_model, lines_):
+    """Best moneyline bet by expected value, or None.
+
+    The model's win probability is blended with the market's (no-vig,
+    averaged across books) using the trust weight k fitted in the backtest,
+    so a model that disagrees wildly with the market isn't taken at face
+    value. Prices beyond +/-ML_MAX_PRICE are skipped.
+    """
+    if not lines_ or not calibration:
+        return None
+    p_mkt = float(np.mean([model.no_vig(hp, ap) for _, hp, ap in lines_]))
+    p = float(model.blend(p_home_model, p_mkt, calibration['k']))
+    best = None
+    for book, hp, ap in lines_:
+        for side, prob, price in (('home', p, hp), ('away', 1 - p, ap)):
+            if abs(price) > model.ML_MAX_PRICE:
+                continue
+            ev = prob * american_to_profit(price) - (1 - prob)
+            if best is None or ev > best['ev']:
+                best = {'book': book, 'side': side, 'price': price, 'prob': prob,
+                        'market_prob': p_mkt if side == 'home' else 1 - p_mkt,
+                        'ev': ev, 'break_even': break_even(price)}
+    if best:
+        best['hist_roi'], best['hist_n'] = model.ml_bucket(calibration, best['ev'])
+    return best
+
+
+# --------------------------------------------------------------------------
+# Bet sizing
+# --------------------------------------------------------------------------
+def kelly_fraction(p, price):
+    """Full-Kelly fraction of bankroll for win probability p at a price."""
+    b = american_to_profit(price)
+    return max(0.0, (b * p - (1 - p)) / b)
+
+
+def stake_for(p, price, settings):
+    """(stake, fraction of bankroll) using fractional Kelly with a cap.
+
+    settings: {'bankroll': current bankroll or None, 'kelly': multiplier,
+    'max_pct': cap}. The stake is None when no bankroll is set.
+    """
+    frac = min(settings['max_pct'], settings['kelly'] * kelly_fraction(p, price))
+    bankroll = settings.get('bankroll')
+    if not bankroll:
+        return None, frac
+    stake = bankroll * frac
+    return (round(stake) if stake >= 20 else round(stake, 2)), frac

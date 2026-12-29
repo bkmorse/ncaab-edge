@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from . import availability, data, espn, features, model, torvik
+from . import availability, data, espn, features, lines, model, torvik
 from .paths import PROFILES_PATH, ROTATION_PATH
 
 
@@ -46,14 +46,29 @@ ALIASES = {
 # --------------------------------------------------------------------------
 # Building / loading
 # --------------------------------------------------------------------------
+HISTORY_SEASONS = 6
+SKIP_SEASONS = {2021}   # COVID season: empty arenas, scrambled schedules
+
+
+def seasons_to_load(season):
+    """The current season plus the previous ones, HISTORY_SEASONS in all."""
+    out, s = [], season
+    while len(out) < HISTORY_SEASONS:
+        if s not in SKIP_SEASONS:
+            out.append(s)
+        s -= 1
+    return sorted(out)
+
+
 def update(log=print):
     season = data.current_season()
     yesterday = date.today() - timedelta(days=1)
+    seasons = seasons_to_load(season)
     log('Fetching ESPN games for the %d-%d seasons through %s...'
-        % (season - 1, season, yesterday))
-    games = data.load_games([season - 1, season], yesterday, log)
+        % (seasons[0], seasons[-1], yesterday))
+    games = data.load_games(seasons, yesterday, log)
     log('%d games loaded. Building season-to-date team profiles...' % len(games))
-    X, y, meta = features.training_set(games)
+    X, y, meta, Xt = features.training_set(games, with_totals=True)
     log('Measuring player availability from box scores...')
     players = data.load_players(games, log)
     miss, trackers = availability.replay(games, players)
@@ -64,23 +79,36 @@ def update(log=print):
                                          teams['away_id'], guess=True)
     X_pregame = pd.concat([X, pregame], axis=1)
     X = pd.concat([X, avail], axis=1)
-    open_line, close_line = historical_lines(meta['game_id'])
+    log('Reading historical betting lines...')
+    hl = {k: np.asarray(v, dtype=float) if k != 'source' else v
+          for k, v in lines.table(meta['game_id']).items()}
+    for s_ in seasons:
+        sel = (meta['season'] == s_).values
+        log('  %d season: %d games, closing spread for %d, total %d, moneyline %d' % (
+            s_, sel.sum(), np.isfinite(hl['spread_close'][sel]).sum(),
+            np.isfinite(hl['total_close'][sel]).sum(), np.isfinite(hl['ml_home'][sel]).sum()))
 
     log('\n[Fallback model: ESPN stats only, for games Torvik doesn\'t cover]')
     fallback = model.train(X, y, meta, log)
-    fallback['ats'] = model.backtest_ats(X, X_pregame, y, meta, open_line,
-                                         close_line, log)
+    fallback['ats'] = model.backtest_ats(X, X_pregame, y, meta, hl['spread_open'],
+                                         hl['spread_close'], log)
+    fallback['ml'] = _moneyline(fallback['ats'].pop('oof'), y, hl, log)
 
     log('\n[Main model: ESPN stats + Bart Torvik\'s pre-game prediction]')
     tv = torvik.game_feature(games, espn.d1_teams())
+    tv_total = pd.Series(torvik.game_feature.totals.values, index=games['game_id']) \
+        .reindex(meta['game_id']).values.astype(float)
     tv = pd.Series(tv.values, index=games['game_id']).reindex(meta['game_id']).values
     log('Torvik predictions matched for %d of %d training games.'
         % (np.isfinite(tv).sum(), len(tv)))
     X['torvik'] = X_pregame['torvik'] = np.nan_to_num(tv)
     bundle = model.train(X, y, meta, log)
-    bundle['ats'] = model.backtest_ats(X, X_pregame, y, meta, open_line,
-                                       close_line, log)
+    bundle['ats'] = model.backtest_ats(X, X_pregame, y, meta, hl['spread_open'],
+                                       hl['spread_close'], log)
+    bundle['ml'] = _moneyline(bundle['ats'].pop('oof'), y, hl, log)
     bundle['fallback'] = fallback
+    bundle['totals'] = _totals(Xt, meta, tv_total, hl, log)
+    bundle['seasons'] = seasons
     availability.rotation_table(trackers).to_csv(ROTATION_PATH, index=False)
 
     current = games[games['season'] == season]
@@ -90,25 +118,36 @@ def update(log=print):
     prof.index.name = 'team_id'
     prof.to_csv(PROFILES_PATH)
     bundle['updated_on'] = date.today().isoformat()
+    model.MODEL_PATH.parent.mkdir(exist_ok=True)
     model.joblib.dump(bundle, model.MODEL_PATH)
-    log('Model saved (%d training games, typical miss %.1f pts).'
+    log('\nModel saved (%d training games, typical miss %.1f pts).'
         % (bundle['n_games'], bundle['sigma']))
     return bundle
 
 
-def historical_lines(game_ids):
-    """Opening/closing DraftKings lines as expected HOME margin (NaN if none)."""
-    op, cl = [], []
-    for gid in game_ids:
-        pc = (espn.summary(gid) or {}).get('pickcenter') or []
-        try:
-            ps = pc[0]['pointSpread']['home']
-            op.append(-float(ps['open']['line']))
-            cl.append(-float(ps['close']['line']))
-        except (IndexError, KeyError, TypeError, ValueError):
-            op.append(np.nan)
-            cl.append(np.nan)
-    return np.array(op), np.array(cl)
+def _moneyline(oof, y, hl, log):
+    sigma = float(np.sqrt(np.mean((oof - y) ** 2)))
+    return model.backtest_moneyline(oof, sigma, y, hl['ml_home'], hl['ml_away'], log)
+
+
+def _totals(Xt, meta, tv_total, hl, log):
+    """Over/under models: ESPN-only for every game, plus one with Torvik's
+    projected total for games he covers."""
+    yt = meta['total'].values.astype(float)
+    log('\n[Totals model: ESPN stats only]')
+    fb = model.train(Xt, yt, meta, log, augment=False)
+    fb['ats'] = model.backtest_totals(Xt, yt, meta, hl['total_open'], hl['total_close'], log)
+    has = np.isfinite(tv_total)
+    out = {'fallback': fb, 'main': None}
+    if has.sum() > 1000:
+        log('\n[Totals model: ESPN stats + Torvik\'s projected total (%d games)]' % has.sum())
+        Xm = Xt[has].reset_index(drop=True).assign(torvik_total=tv_total[has])
+        mm = meta[has].reset_index(drop=True)
+        main = model.train(Xm, yt[has], mm, log, augment=False)
+        main['ats'] = model.backtest_totals(Xm, yt[has], mm, hl['total_open'][has],
+                                            hl['total_close'][has], log)
+        out['main'] = main
+    return out
 
 
 class Predictor:
@@ -196,6 +235,37 @@ class Predictor:
             spread[self.used_torvik] = self.bundle['model'].predict(Xm[self.used_torvik])
             sigma[self.used_torvik] = self.bundle['sigma']
         return spread, norm.cdf(spread / sigma)
+
+    def predict_total(self, home_ids, away_ids, neutral, torvik_total=None):
+        """Predicted combined scores, or (None, None) if the saved model has no
+        totals model yet. Uses the Torvik version where his total is known."""
+        tb = self.bundle.get('totals')
+        if not tb:
+            return None, None
+        h = self.profiles.loc[list(home_ids)]
+        a = self.profiles.loc[list(away_ids)]
+        X = features.total_features(h, a, neutral, features.league_ortg(self.profiles))
+        tt = np.full(len(X), np.nan) if torvik_total is None else \
+            np.asarray(torvik_total, dtype=float)
+        used = np.isfinite(tt) & (tb.get('main') is not None)
+        out = np.zeros(len(X))
+        fb = tb['fallback']
+        if (~used).any():
+            out[~used] = fb['model'].predict(X[fb['features']][~used])
+        if used.any():
+            main = tb['main']
+            Xm = X.assign(torvik_total=np.nan_to_num(tt))
+            out[used] = main['model'].predict(Xm[main['features']][used])
+        return out, used
+
+    def totals_bundle(self, used_torvik):
+        tb = self.bundle.get('totals') or {}
+        return tb.get('main') if used_torvik and tb.get('main') else tb.get('fallback')
+
+    def ml_calibration(self, used_torvik):
+        """Moneyline backtest (trust k and returns) for the model used."""
+        b = self.bundle if used_torvik else self.bundle.get('fallback', self.bundle)
+        return b.get('ml')
 
     def ats_bundle(self, i=0):
         """Backtest stats matching the model used for game i of last predict."""

@@ -57,9 +57,10 @@ def _parse(text, team1, team2):
 
 
 def predictions(season):
-    """[(date, away_name, home_name, neutral, home_margin, final)] for a season.
+    """[(date, away_name, home_name, neutral, home_margin, final, total)].
 
-    For neutral sites 'home' is Torvik's second-listed team.
+    For neutral sites 'home' is Torvik's second-listed team. total is his
+    projected combined score (NaN if unknown).
     """
     out = []
     for r in _schedule(season):
@@ -69,25 +70,32 @@ def predictions(season):
         except (IndexError, TypeError, ValueError):
             continue
         final = bool(r[27]) and bool(r[28])
+        total = np.nan
         if final:
             pre = r[54] if isinstance(r[54], list) and len(r[54]) > 2 else None
             margin1 = _parse(pre[2], t1, t2) if pre else None
             if pre and margin1 is not None:
                 try:  # more precise than the rounded text
                     margin1 = np.sign(margin1) * abs(float(pre[3]) - float(pre[4]))
+                    total = float(pre[3]) + float(pre[4])
                 except (ValueError, TypeError, IndexError):
                     pass
         else:
             margin1 = _parse(r[4], t1, t2)
+            m = PRED.match(r[4] or '')
+            if m:
+                total = float(m.group(3)) + float(m.group(4))
         if margin1 is None:
             continue
         # "t1 at t2": t2 is home, so home margin = -(t1 margin)
-        out.append((day, t1, t2, neutral, -margin1, final))
+        out.append((day, t1, t2, neutral, -margin1, final, total))
     return out
 
 
 def match_to_espn(preds, games_by_day, teams, seed=None):
     """{espn_game_id: torvik home margin (ESPN home orientation)}.
+
+    Projected totals for the same games end up in match_to_espn.totals.
 
     games_by_day: {date: [(game_id, home_id, away_id)]}
 
@@ -130,35 +138,46 @@ def match_to_espn(preds, games_by_day, teams, seed=None):
                     votes[unknown[0]][other] += 1
         mapping = {n: c.most_common(1)[0][0] for n, c in votes.items()}
 
-    out = {}
-    for day, away, home, _neutral, home_margin, _final in preds:
+    out, totals = {}, {}
+    for day, away, home, _neutral, home_margin, _final, *rest in preds:
         h, a = mapping.get(home), mapping.get(away)
         for gid, hid, aid in games_by_day.get(day, []):
             if (h, a) == (hid, aid):
                 out[gid] = home_margin
             elif (h, a) == (aid, hid):   # listed the other way round
                 out[gid] = -home_margin
+            else:
+                continue
+            totals[gid] = rest[0] if rest else np.nan
     match_to_espn.mapping = mapping
+    match_to_espn.totals = totals
     return out
 
 
 def game_feature(games, teams):
-    """Torvik pre-game home margin for each historical ESPN game (NaN if none)."""
+    """Torvik pre-game home margin for each historical ESPN game (NaN if none).
+
+    Returns a Series aligned with ``games``; projected totals are in
+    game_feature.totals (same alignment)."""
     by_day = {}
     for g in games.itertuples():
         by_day.setdefault(date.fromisoformat(g.date), []).append(
             (g.game_id, g.home_id, g.away_id))
-    matched, names = {}, {}
+    matched, totals, names = {}, {}, {}
     for season in sorted(games['season'].unique()):
         matched.update(match_to_espn(predictions(int(season)), by_day, teams))
+        totals.update(match_to_espn.totals)
         names.update(match_to_espn.mapping)
     NAMES_FILE.parent.mkdir(exist_ok=True)
     NAMES_FILE.write_text(json.dumps(names, indent=0, sort_keys=True))
+    game_feature.totals = games['game_id'].map(totals)
     return games['game_id'].map(matched)
 
 
 def upcoming(day, events, teams):
-    """{espn_event_id: torvik home margin} for games on ``day``."""
+    """{espn_event_id: torvik home margin} for games on ``day``.
+
+    Projected totals for the same games end up in upcoming.totals."""
     by_day = {day: [(e['id'],
                      *[c['team']['id'] for side in ('home', 'away')
                        for c in e['competitions'][0]['competitors']
@@ -166,4 +185,6 @@ def upcoming(day, events, teams):
                     for e in events]}
     preds = [p for p in predictions(espn_season(day)) if p[0] == day]
     seed = json.loads(NAMES_FILE.read_text()) if NAMES_FILE.exists() else None
-    return match_to_espn(preds, by_day, teams, seed=seed)
+    out = match_to_espn(preds, by_day, teams, seed=seed)
+    upcoming.totals = match_to_espn.totals
+    return out

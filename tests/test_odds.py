@@ -59,3 +59,30 @@ def test_no_key_means_no_odds(monkeypatch):
     monkeypatch.delenv('ODDS_API_KEY', raising=False)
     monkeypatch.setattr(odds, 'KEY_FILE', odds.DATA_DIR / 'definitely-missing-key')
     assert odds.lines([date.today()]) == {}
+
+
+def test_parse_events_reads_all_three_markets():
+    ev = {'id': 'a1', 'home_team': 'Duke', 'away_team': 'UNC', 'bookmakers': [{
+        'title': 'FanDuel', 'markets': [
+            {'key': 'spreads', 'outcomes': [{'name': 'Duke', 'point': -4.5, 'price': -110},
+                                            {'name': 'UNC', 'point': 4.5, 'price': -110}]},
+            {'key': 'totals', 'outcomes': [{'name': 'Over', 'point': 151.5, 'price': -105},
+                                           {'name': 'Under', 'point': 151.5, 'price': -115}]},
+            {'key': 'h2h', 'outcomes': [{'name': 'Duke', 'price': -190},
+                                        {'name': 'UNC', 'price': 160}]}]}]}
+    out = odds.parse_events([ev], {'a1': ('e1', False)})
+    assert out['spreads'] == {'e1': {'FanDuel': (-4.5, -110, -110)}}
+    assert out['totals'] == {'e1': {'FanDuel': (151.5, -105, -115)}}
+    assert out['h2h'] == {'e1': {'FanDuel': (-190, 160)}}
+    swapped = odds.parse_events([ev], {'a1': ('e1', True)})   # ESPN lists UNC at home
+    assert swapped['spreads']['e1']['FanDuel'] == (4.5, -110, -110)
+    assert swapped['h2h']['e1']['FanDuel'] == (160, -190)
+
+
+def test_refresh_needs_room_for_all_three_credits(quota_file):
+    quota_file.write_text(json.dumps({'remaining': 400, 'day': date.today().isoformat(),
+                                      'used_today': 11, 'allowance': 13}))
+    assert odds.budget_status() == (400, 0)          # 2 credits left < 3 per refresh
+    quota_file.write_text(json.dumps({'remaining': 400, 'day': date.today().isoformat(),
+                                      'used_today': 4, 'allowance': 13}))
+    assert odds.budget_status() == (400, 3)

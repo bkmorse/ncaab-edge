@@ -163,10 +163,45 @@ def matchup_features(home, away, neutral):
     return diff
 
 
-def training_set(games):
-    """Features and margins for all games where both teams have history."""
+def total_features(home, away, neutral, league_ortg):
+    """Feature vector(s) for the combined score (over/under).
+
+    Unlike the spread features these are symmetric: swapping home and away
+    changes nothing except the venue flag. ``league_ortg`` is the average
+    points per 100 possessions at the time (it drifts during a season).
+    """
+    h, a = home.reset_index(drop=True), away.reset_index(drop=True)
+    poss = (h['pace'] + a['pace']) / 2
+    eff = 2 * league_ortg + h['adj_off'] + a['adj_off'] - h['adj_def'] - a['adj_def']
+    X = pd.DataFrame({
+        'exp_total': poss * eff / 100,
+        'poss': poss,
+        'off_sum': h['adj_off'] + a['adj_off'],
+        'def_sum': h['adj_def'] + a['adj_def'],
+        'ppg_sum': h['ppg'] + a['ppg'] + h['opp_ppg'] + a['opp_ppg'],
+        'tp_rate_sum': h['tp_rate'] + a['tp_rate'],
+        'ft_rate_sum': h['ft_rate'] + a['ft_rate'] + h['opp_ft_rate'] + a['opp_ft_rate'],
+        'tov_sum': h['tov_pct'] + a['tov_pct'] + h['opp_tov_pct'] + a['opp_tov_pct'],
+        'orb_sum': h['orb_pct'] + a['orb_pct'],
+        'league_ortg': np.full(len(h), float(league_ortg)),
+    })
+    X['venue'] = np.where(np.asarray(neutral, dtype=bool), 0.0, 1.0)
+    return X
+
+
+def league_ortg(prof):
+    """Average offensive rating across teams, weighted by games played."""
+    return float(np.average(prof['ortg'], weights=prof['games']))
+
+
+def training_set(games, with_totals=False):
+    """Features and margins for all games where both teams have history.
+
+    With ``with_totals`` also returns total-points features (the target is
+    home_pts + away_pts, kept in meta['total']).
+    """
     profiles, _ = season_profiles(games)
-    X, y, meta = [], [], []
+    X, Xt, y, meta = [], [], [], []
     for (season, day), prof in profiles.items():
         g = games[(games['season'] == season) & (games['date'] == day)]
         g = g[g['home_id'].isin(prof.index) & g['away_id'].isin(prof.index)]
@@ -178,7 +213,13 @@ def training_set(games):
             continue
         g, h, a = g[ok], h[ok], a[ok]
         X.append(matchup_features(h, a, g['neutral'].values))
+        if with_totals:
+            Xt.append(total_features(h, a, g['neutral'].values, league_ortg(prof)))
         y.append((g['home_pts'] - g['away_pts']).values)
-        meta.append(g[['game_id', 'date', 'season', 'neutral']])
-    return (pd.concat(X, ignore_index=True), np.concatenate(y),
-            pd.concat(meta, ignore_index=True))
+        meta.append(g[['game_id', 'date', 'season', 'neutral']].assign(
+            total=(g['home_pts'] + g['away_pts']).values))
+    out = (pd.concat(X, ignore_index=True), np.concatenate(y),
+           pd.concat(meta, ignore_index=True))
+    if with_totals:
+        out += (pd.concat(Xt, ignore_index=True),)
+    return out

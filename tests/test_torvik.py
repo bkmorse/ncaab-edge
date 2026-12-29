@@ -31,9 +31,11 @@ def test_finished_games_use_archived_pregame_prediction_only(monkeypatch):
     monkeypatch.setattr(torvik, '_schedule', lambda season: sched)
     p = torvik.predictions(2026)
     assert len(p) == 2
-    day, away, home, neutral, home_margin, final = p[0]
+    day, away, home, neutral, home_margin, final, total = p[0]
     assert (away, home, final) == ('Duke', 'North Carolina', True)
     assert abs(home_margin - (-3.1)) < 0.01     # Duke (away) by 3.1 -> home margin -3.1
+    assert abs(total - 149.7) < 0.01            # archived projected scores 76.4 + 73.3
+    assert p[1][6] == 138.0                     # upcoming: from the text '70-68'
     assert p[1][2] == 'Baylor' and p[1][4] == 2.0
 
 

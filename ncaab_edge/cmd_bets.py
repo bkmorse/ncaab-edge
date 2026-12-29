@@ -9,13 +9,33 @@ from . import bets, espn, odds, torvik
 from .market import fmt_price
 
 
+BET_FORMS = ('Write each bet as team and spread ("SYR -2", "FSU pk"), team and '
+             'ML for a moneyline ("SYR ML"), or team and over/under for the '
+             'game total ("SYR over 145.5", "SYR u145.5").')
+
+
+def parse_bet(text):
+    """'SYR -2' / 'SYR ML' / 'SYR over 145.5' -> (team text, market, side, line)."""
+    t = text.strip()
+    m = re.match(r'^(.+?)\s+(?:(over|under)\s*|([ou]))(\d+(?:\.\d+)?)$', t, re.I)
+    if m:
+        side = (m.group(2) or m.group(3)).lower()
+        return m.group(1), 'total', 'over' if side.startswith('o') else 'under', \
+            float(m.group(4))
+    m = re.match(r'^(.+?)\s+(ml|moneyline)$', t, re.I)
+    if m:
+        return m.group(1), 'ml', '', 0.0
+    m = re.match(r'^(.+?)\s+([+-]?\d+(?:\.\d+)?|pk|even)$', t, re.I)
+    if m:
+        num = 0.0 if m.group(2).lower() in ('pk', 'even') else float(m.group(2))
+        return m.group(1), 'spread', '', num
+    raise SystemExit(BET_FORMS)
+
+
 def resolve_bet(pred, text, vs=None, on=None):
     """Find the game for a bet like "SYR -2" and the model's view of it."""
-    m = re.match(r'^\s*(.+?)\s+([+-]?\d+(?:\.\d+)?|pk|PK|even)\s*$', text)
-    if not m:
-        raise SystemExit('Write each bet as team and spread, e.g. "SYR -2" or "FSU +2.5".')
-    tid = pred.resolve(m.group(1))
-    line = 0.0 if m.group(2).lower() in ('pk', 'even') else float(m.group(2))
+    team_text, market, side, line = parse_bet(text)
+    tid = pred.resolve(team_text)
     opp = pred.resolve(vs) if vs else None
     start = date.fromisoformat(on) if on else date.today()
     days = [start] if on else [start + timedelta(days=k) for k in range(5)]
@@ -40,26 +60,45 @@ def resolve_bet(pred, text, vs=None, on=None):
     leg = {'game_id': event['id'], 'game_date': day.isoformat(), 'team_id': tid,
            'opp_id': aid if team_home else hid, 'team_home': int(team_home),
            'neutral': int(neutral), 'line': line, 'model_margin': '', 'edge': '',
-           'model': ''}
+           'model': '', 'market': market, 'side': side}
     if event['status']['type'].get('state') != 'pre':
         print('Note: %s has already started, so no model edge is recorded.' % event['name'])
     elif hid in pred.profiles.index and aid in pred.profiles.index:
         tv = torvik.upcoming(day, [event], pred.teams).get(event['id'], np.nan)
+        tv_total = torvik.upcoming.totals.get(event['id'], np.nan)
         sp, _ = pred.predict([hid], [aid], [neutral], torvik_margin=[tv])
         margin = sp[0] if team_home else -sp[0]
-        leg.update(model_margin='%.1f' % margin, edge='%.1f' % (margin + line),
+        leg.update(model_margin='%.1f' % margin,
                    model='espn+torvik' if pred.used_torvik[0] else 'espn')
+        if market == 'spread':
+            leg['edge'] = '%.1f' % (margin + line)
+        elif market == 'total':
+            tot, _ = pred.predict_total([hid], [aid], [neutral], torvik_total=[tv_total])
+            if tot is not None:
+                leg['model_margin'] = '%.1f' % tot[0]   # predicted total
+                leg['edge'] = '%.1f' % ((tot[0] - line) * (1 if side == 'over' else -1))
     return leg
 
 
 def describe_leg(pred, leg):
     sep = 'vs' if str(leg['neutral']) == '1' else ('vs' if str(leg['team_home']) == '1' else 'at')
-    return '%s %+g %s %s' % (pred.name(leg['team_id']), float(leg['line']), sep,
-                             pred.name(leg['opp_id']))
+    team, opp = pred.name(leg['team_id']), pred.name(leg['opp_id'])
+    market = leg.get('market') or 'spread'
+    if market == 'total':
+        return '%s %g (%s %s %s)' % (leg['side'].capitalize(), float(leg['line']), team, sep, opp)
+    if market == 'ml':
+        return '%s ML %s %s' % (team, sep, opp)
+    return '%s %+g %s %s' % (team, float(leg['line']), sep, opp)
 
 
 def print_model_view(pred, leg):
-    if leg['edge'] == '':
+    market = leg.get('market') or 'spread'
+    if market == 'total' and leg['edge'] != '':
+        edge = float(leg['edge'])
+        print('  Model: total %s -> edge %+.1f pts for your side.%s' % (
+            leg['model_margin'], edge, '  (model is on the OTHER side)' if edge < 0 else ''))
+        return
+    if leg['edge'] == '' or market != 'spread':
         return
     margin, edge = float(leg['model_margin']), float(leg['edge'])
     print('  Model: %s by %.1f -> edge %+.1f pts for your side.%s' % (
@@ -95,7 +134,7 @@ def cmd_parlay(args, pred):
             book = next((b for b in book_odds.get(leg['game_id'], {})
                          if args.book and args.book.lower().replace('.ag', '') in b.lower()), None)
             leg['price'] = -110.0
-            if book:
+            if book and leg['market'] == 'spread':
                 line, hp, ap = book_odds[leg['game_id']][book]
                 team_line = line if str(leg['team_home']) == '1' else -line
                 if abs(team_line - float(leg['line'])) < 0.01:
@@ -152,9 +191,7 @@ def cmd_bets(args, pred):
                     l.get('edge') or '-', st.upper() + (' %s-%s' % (l['team_pts'], l['opp_pts'])
                                                        if st != 'open' else '')))
             continue
-        team, opp = pred.name(r['team_id']), pred.name(r['opp_id'])
-        sep = 'vs' if r['team_home'] == '1' or r.get('neutral') == '1' else '@'
-        bet = '%s %+g %s %s' % (team, float(r['line']), sep, opp)
+        bet = describe_leg(pred, r)
         result = r['status'].upper() if r['status'] != 'open' else 'open'
         if r['status'] != 'open' and r['team_pts']:
             result += ' %s-%s' % (r['team_pts'], r['opp_pts'])
@@ -191,16 +228,19 @@ def summarize(rows):
     parlays = [r for r in done if r.get('kind') == 'parlay']
     print('\nSettled bets:')
     line('All', done)
-    if parlays:
-        line('Singles', singles)
+    by_market = {m: [r for r in singles if (r.get('market') or 'spread') == m]
+                 for m in ('spread', 'total', 'ml')}
+    if parlays or sum(bool(v) for v in by_market.values()) > 1:
+        for m, label in (('spread', 'Spreads'), ('total', 'Totals'), ('ml', 'Moneylines')):
+            line(label, by_market[m])
         line('Parlays', parlays)
     for book in sorted({r['book'] for r in done if r['book']}):
         line(book, [r for r in done if r['book'] == book])
     line('Model edge 3+ pts', [r for r in singles if r['edge'] and abs(float(r['edge'])) >= 3
                                and float(r['edge']) > 0])
     line('Against the model', [r for r in singles if r['edge'] and float(r['edge']) < 0])
-    print('  (CLV = your line minus the DraftKings closing line for the same team; '
-          'positive means you beat the close.)')
+    print('  (CLV = points better than the DraftKings closing number for the same '
+          'bet, spreads and totals; positive means you beat the close.)')
     open_n = sum(r['status'] == 'open' for r in rows)
     if open_n:
         print('  %d bet(s) still open.' % open_n)

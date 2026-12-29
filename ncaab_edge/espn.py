@@ -40,6 +40,9 @@ def get(url, ttl=None, retries=4):
                 path.write_text(json.dumps(data))
                 return data
             if resp.status_code == 404:
+                if ttl is None:  # permanent data: remember that it doesn't exist
+                    CACHE_DIR.mkdir(exist_ok=True)
+                    path.write_text('null')
                 return None
         except (requests.RequestException, ValueError):
             pass
@@ -67,9 +70,13 @@ def summary(event_id):
     return get('%s/summary?event=%s' % (BASE, event_id))
 
 
-def summaries(event_ids, workers=8):
+def summaries(event_ids, workers=8, chunk=500):
+    """Summaries in order, fetched in parallel, a chunk at a time so that only
+    ``chunk`` of them (they are large) are in memory at once."""
+    event_ids = list(event_ids)
     with ThreadPoolExecutor(workers) as pool:
-        return list(pool.map(summary, event_ids))
+        for i in range(0, len(event_ids), chunk):
+            yield from pool.map(summary, event_ids[i:i + chunk])
 
 
 def ap_rankings():
