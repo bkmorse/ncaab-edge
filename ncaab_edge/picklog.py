@@ -11,6 +11,7 @@ since betting early is the plan. Grading uses ESPN's final score; closing line
 value (CLV) compares the recommended number with the DraftKings close:
   spread: points better than the closing spread (positive = beat the close)
   ml:     percentage points of win probability better than the close
+  total:  points better than the closing total (lower for an over, higher for an under)
 """
 import csv
 import math
@@ -56,6 +57,9 @@ def row_for(c, source, rank):
         home = b['edge'] >= 0
         line = b['line'] if home else -b['line']      # from the bet team's side
         edge = abs(b['edge'])
+    elif c['market'] == 'total':     # team = home side; bet says Over/Under
+        b = g['total_pick']
+        home, line, edge = True, b['line'], abs(b['edge'])
     else:
         home = g['ml']['side'] == 'home'
         line, edge = '', ''
@@ -63,7 +67,8 @@ def row_for(c, source, rank):
     return {'shown_at': datetime.now().isoformat(timespec='minutes'), 'source': source,
             'rank': rank, 'game_id': g['event']['id'], 'game_date': g['day'].isoformat(),
             'market': c['market'], 'team_id': team, 'opp_id': opp, 'team_home': int(home),
-            'neutral': int(bool(g['neutral'])), 'bet': c['label'].split(' (')[0],
+            'neutral': int(bool(g['neutral'])),
+            'bet': c['label'].split(' (')[0] if c['market'] != 'total' else c['bet'],
             'line': '%g' % line if line != '' else '', 'price': '%+d' % c['price'],
             'book': c['book'], 'edge': '%.1f' % edge if edge != '' else '',
             'prob': '%.4f' % c['prob'], 'ev': '%.4f' % c['ev'],
@@ -133,6 +138,14 @@ def grade(today=None):
                 cl = -close['spread_close'] if home else close['spread_close']
                 r['close'] = '%g' % cl
                 r['clv'] = '%+.1f' % (float(r['line']) - cl)
+        elif r['market'] == 'total':
+            over = ' over ' in ' %s ' % r['bet'].lower()
+            diff = (tp + op - float(r['line'])) * (1 if over else -1)
+            status = 'won' if diff > 0 else 'lost' if diff < 0 else 'push'
+            tc = close.get('total_close', float('nan'))
+            if math.isfinite(tc):
+                r['close'] = '%g' % tc
+                r['clv'] = '%+.1f' % ((tc - float(r['line'])) * (1 if over else -1))
         else:
             status = 'won' if tp > op else 'lost'
             mine, theirs = (close['ml_home'], close['ml_away']) if home else \

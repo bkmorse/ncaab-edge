@@ -57,3 +57,21 @@ def test_postponed_games_are_void(log, monkeypatch):
     monkeypatch.setattr(picklog.espn, 'scoreboard', lambda d: board)
     picklog.grade(today=DAY)
     assert picklog.load()[0]['status'] == 'void'
+
+
+def test_over_under_pick_is_logged_and_graded(log, monkeypatch):
+    c = _cand('total')
+    c['g']['total_pick'] = {'line': 146.5, 'edge': 5.0}
+    c['label'], c['bet'] = 'Over 146.5', 'H over 146.5'
+    picklog.record([c])
+    board = [{'id': '1', 'status': {'type': {'completed': True, 'name': 'STATUS_FINAL'}},
+              'competitions': [{'competitors': [{'team': {'id': 'H'}, 'score': '80'},
+                                                {'team': {'id': 'A'}, 'score': '70'}]}]}]
+    monkeypatch.setattr(picklog.espn, 'scoreboard', lambda d: board)
+    monkeypatch.setattr(picklog.lines, 'historical', lambda gid: {
+        'spread_close': float('nan'), 'total_close': 148.0,
+        'ml_home': float('nan'), 'ml_away': float('nan')})
+    picklog.grade(today=DAY)
+    r = picklog.load()[0]
+    assert r['market'] == 'total' and r['line'] == '146.5'
+    assert r['status'] == 'won' and r['clv'] == '+1.5'     # 150 > 146.5; close moved up

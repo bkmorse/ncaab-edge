@@ -98,9 +98,12 @@ def main(argv=None):
     pk = sub.add_parser('picks', help='Top N recommended bets for a date.')
     pk.add_argument('-n', type=int, default=5, help='How many picks (default 5)')
     pk.add_argument('--date', help='YYYY-MM-DD (default: today)')
+    pk.add_argument('--type', choices=['spread', 'ml', 'ou'],
+                    help='Only one kind of bet: spread, ml (moneyline) or ou '
+                    '(over/under). Default: the best of spreads and moneylines. '
+                    'Over/unders showed no edge in backtests')
     pk.add_argument('--market', action='append', choices=['spread', 'total', 'ml'],
-                    help='Only these markets (repeatable; default spread and ml. '
-                    'Totals showed no edge in backtests)')
+                    help=argparse.SUPPRESS)   # older spelling of --type
     pk.add_argument('--min-edge', type=float, default=MIN_SPREAD_EDGE,
                     help='Minimum spread edge in points (default %g; smaller edges '
                     'showed no reliable profit in backtests)' % MIN_SPREAD_EDGE)

@@ -99,7 +99,9 @@ def cmd_daily(args, pred):
 def cmd_picks(args, pred):
     """Top N bets for a date, ranked by backtested expected value."""
     day = date.fromisoformat(args.date) if args.date else date.today()
-    print_picks(pred, day, args.n, markets=args.market, min_spread=args.min_edge,
+    markets = ((PICK_TYPES[args.type],) if getattr(args, 'type', None)
+               else tuple(args.market or slate.DEFAULT_MARKETS))
+    print_picks(pred, day, args.n, markets=markets, min_spread=args.min_edge,
                 min_total=args.min_total_edge, min_ml=args.min_ml_ev,
                 include_flagged=args.include_flagged)
 
@@ -118,6 +120,9 @@ def pick_list(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=Fal
 
 
 MARKET_NAME = {'spread': 'Spread', 'total': 'Total', 'ml': 'Moneyline'}
+PICK_TYPES = {'spread': 'spread', 'ml': 'ml', 'ou': 'total'}    # picks --type
+TYPE_HEADING = {('spread',): 'SPREAD BETS', ('ml',): 'MONEYLINE BETS',
+                ('total',): 'OVER/UNDER BETS'}
 
 
 def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=False,
@@ -133,9 +138,15 @@ def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=F
     if not games:
         print('No upcoming D1 games with data on %s.' % day)
         return picks
-    print(bold('TOP %d BETS · %s' % (n, day.strftime('%a %b %-d'))) +
+    what = TYPE_HEADING.get(tuple(markets), 'BETS')
+    print(bold('TOP %d %s · %s' % (n, what, day.strftime('%a %b %-d'))) +
           '   %d bet%s qualify' % (len(cands), '' if len(cands) == 1 else 's'))
-    if not picks:
+    if not picks and tuple(markets) == ('total',):
+        print('\nNothing qualifies. Over/unders rarely will: picks need a backtested win rate '
+              'of %.0f%%,\nand over six seasons the model\'s over/under edges won about 50%% '
+              'against closing totals.\n`--min-total-edge` lowers the edge needed, not that '
+              'rule.' % (100 * slate.MIN_RATE))
+    elif not picks:
         print('\nNothing qualifies. Lines may not be posted yet, or no edge is big enough.')
     else:
         _pick_table(picks, sizing, bold, dim)
@@ -189,6 +200,8 @@ def _tip(g):
 
 def _versus(c):
     g = c['g']
+    if c['market'] == 'total':
+        return '%s %s %s' % (g['aname'], 'vs' if g['neutral'] else 'at', g['hname'])
     home = c['team'] == g['hname']
     opp = g['aname'] if home else g['hname']
     return '%s %s' % ('vs' if home or g['neutral'] else 'at', opp)
@@ -196,8 +209,9 @@ def _versus(c):
 
 def _pick_table(picks, sizing, bold, dim):
     w = max(12, max(len(c['label'].split(' (')[0]) for c in picks))
-    head = '   %-*s  %-17s  %5s  %-10s %6s  %6s  %6s  %8s' % (
-        w, 'Bet', 'Game', 'Price', 'Book', 'Win', 'Need', 'EV', 'Stake')
+    gw = 17 if all(c['market'] != 'total' for c in picks) else 30
+    head = '   %-*s  %-*s  %5s  %-10s %6s  %6s  %6s  %8s' % (
+        w, 'Bet', gw, 'Game', 'Price', 'Book', 'Win', 'Need', 'EV', 'Stake')
     print('\n' + dim(head))
     total = 0.0
     for k, c in enumerate(picks, 1):
@@ -208,8 +222,8 @@ def _pick_table(picks, sizing, bold, dim):
         else:
             st = '%.1f%%' % (100 * c['stake_pct'])
         half = c['market'] == 'spread' and any('half stake' in f for f in c['flags'])
-        print('%2d %-*s  %-17s  %5s  %-10s %5.1f%%  %5.1f%%  %+5.1f%%  %7s%s' % (
-            k, w, c['label'].split(' (')[0], _versus(c)[:17], fmt_price(c['price']),
+        print('%2d %-*s  %-*s  %5s  %-10s %5.1f%%  %5.1f%%  %+5.1f%%  %7s%s' % (
+            k, w, c['label'].split(' (')[0], gw, _versus(c)[:gw], fmt_price(c['price']),
             _book(c['book']), 100 * c['prob'], 100 * c['break_even'], 100 * c['ev'],
             st, '*' if half else ' '))
     if sizing.get('bankroll'):

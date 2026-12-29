@@ -139,3 +139,28 @@ def test_moneyline_picks_use_the_pooled_record():
     assert model.ml_bucket(cal, 0.01) == (-0.04, 3000)   # below 3%: its own range
     del cal['pooled']
     assert model.ml_bucket(cal, 0.04) == (-0.05, 1400)   # older saved models
+
+
+def test_moneyline_absence_check(monkeypatch):
+    import pandas as pd
+    from ncaab_edge import slate
+
+    class P:
+        bundle = {'sigma': 11.3}
+        teams = {'U': {'abbreviation': 'UCLA'}}
+
+        def ml_calibration(self, used_tv):
+            return {'k': 0.25}
+
+        def lineup(self, tid):
+            return pd.DataFrame({'player': ['Trent Perry'] if tid == 'U' else [],
+                                 'team_id': ['U'] if tid == 'U' else [],
+                                 'out': [True] if tid == 'U' else []})
+
+    b = {'side': 'away', 'price': 385, 'market_prob': 0.203, 'ev': 0.113}
+    g = {'hid': 'U', 'aid': 'S', 'margin': 5.2, 'healthy_margin': 7.3, 'used_tv': True}
+    text, major = slate._ml_absence_flag(P(), g, b, 0.03)       # EV +4.7% if he plays
+    assert not major and text.startswith('assumes Trent Perry (UCLA) is out')
+    text, major = slate._ml_absence_flag(P(), dict(g, healthy_margin=9.5), b, 0.03)
+    assert major and text.startswith('edge depends on Trent Perry (UCLA) being out')
+    assert slate._ml_absence_flag(P(), dict(g, healthy_margin=5.2), b, 0.03) is None

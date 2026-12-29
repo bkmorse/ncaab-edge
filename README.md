@@ -84,7 +84,7 @@ abbreviations, names or slugs, such as `fsu`, `"florida state"` or `PUR`. In
 ```
 ncaab picks                       # top 5 bets today (spreads and moneylines), sized
 ncaab picks -n 10 --date 2026-12-30 --min-edge 4
-ncaab picks --market spread       # one market only (spread or ml; repeatable)
+ncaab picks --type spread         # one kind of bet only: spread, ml (moneyline) or ou (over/under)
 ncaab daily                       # every D1 game today: pick, spread, win %, lines
 ncaab daily --value               # only games where model and line differ by 3+ pts
 ncaab matchup fsu syracuse        # one game: verdict first, then prediction, lines, players
@@ -358,7 +358,7 @@ closing total. Against opening totals, 4-6 point edges won 56.8% (1,779), but
 that didn't hold for bigger edges. So `picks`, the alerts and `matchup` don't
 suggest over/under bets. `matchup` shows the predicted total for reference,
 the prediction log keeps grading totals in case that changes, and
-`picks --market total` still lists them, with a warning.
+`picks --type ou` still shows them, but they rarely qualify.
 
 **Moneylines: a small, unstable edge.** All bets with an estimated 3%+
 expected return made roughly +1% to +5% per bet, depending on the blend

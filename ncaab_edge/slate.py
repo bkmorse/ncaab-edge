@@ -93,6 +93,36 @@ def evaluate(pred, day, log=True, fetch_odds=True, quiet=False):
     return out
 
 
+def _ml_absence_flag(pred, g, b, min_ml):
+    """(text, major) about a guessed absence behind a moneyline bet, or None.
+
+    The bet is re-rated as if everyone plays. Major (the pick is held back)
+    when its EV then falls below ``min_ml``; a note when the EV drops by 2+
+    points but still qualifies."""
+    from scipy.stats import norm
+    from . import model
+    from .market import american_to_profit
+    cal = pred.ml_calibration(g.get('used_tv', True))
+    if not cal or abs(g['healthy_margin'] - g['margin']) < 0.05:
+        return None
+    sb = pred.bundle if g.get('used_tv', True) else pred.bundle.get('fallback', pred.bundle)
+    p_home = float(norm.cdf(g['healthy_margin'] / sb['sigma']))
+    mkt_home = b['market_prob'] if b['side'] == 'home' else 1 - b['market_prob']
+    p = float(model.blend(p_home, mkt_home, cal['k']))
+    p = p if b['side'] == 'home' else 1 - p
+    ev = p * american_to_profit(b['price']) - (1 - p)
+    if ev >= min_ml and b['ev'] - ev < 0.02:
+        return None
+    outs = ['%s (%s)' % (r.player, pred.teams[r.team_id]['abbreviation'])
+            for tid in (g['hid'], g['aid']) for r in pred.lineup(tid).itertuples() if r.out]
+    who = ', '.join(outs) or 'absences'
+    if ev < min_ml:
+        return 'edge depends on %s being out (EV %+.1f%% if everyone plays)' % (
+            who, 100 * ev), True
+    return 'assumes %s is out: EV %+.1f%% if everyone plays (still a pick)' % (
+        who, 100 * ev), False
+
+
 def _spread_flags(pred, g):
     """(flags, major) warning signs for the model's spread bet."""
     best = g['spread']
@@ -157,7 +187,7 @@ def qualifies(g, market, min_spread=MIN_SPREAD_EDGE, min_total=MIN_TOTAL_EDGE,
 
 
 # Totals are left out by default: six seasons of backtests found no edge
-# against closing totals (see README). `picks --market total` still shows them.
+# against closing totals (see README). `picks --type ou` still shows them.
 DEFAULT_MARKETS = ('spread', 'ml')
 
 
@@ -193,10 +223,13 @@ def candidates(pred, games, sizing, markets=DEFAULT_MARKETS,
             post = postseason_flag(pred, g)
             if post:
                 flags.append(post)
+            absent = _ml_absence_flag(pred, g, b, min_ml)
+            if absent:
+                flags.insert(0, absent[0])
             per_game.append({
                 'market': 'ml', 'label': '%s ML' % team, 'bet': '%s ML' % team,
                 'price': b['price'], 'book': b['book'], 'ev': b['ev'], 'prob': b['prob'],
-                'break_even': b['break_even'], 'flags': flags, 'major': False, 'g': g,
+                'break_even': b['break_even'], 'flags': flags, 'major': bool(absent and absent[1]), 'g': g,
                 'why': 'Model (%s): %s win chance %.1f%% (market %.1f%%, model alone %.1f%%) '
                        'vs %.1f%% needed' % (
                            g['model'], team, 100 * b['prob'], 100 * b['market_prob'],

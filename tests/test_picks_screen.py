@@ -38,3 +38,16 @@ def test_picks_screen_without_bankroll(monkeypatch, capsys):
     cmd_predict.print_picks(None, date(2026, 12, 29))
     out = capsys.readouterr().out
     assert '0.7%*' in out and 'ncaab bankroll AMOUNT' in out
+
+
+def test_picks_type_option(monkeypatch):
+    from ncaab_edge import cli
+    seen = {}
+    monkeypatch.setattr(cli, 'Predictor', lambda **k: None)
+    monkeypatch.setattr(cmd_predict, 'print_picks',
+                        lambda pred, day, n, markets, **k: seen.update(markets=markets))
+    for argv, want in ((['picks'], ('spread', 'ml')), (['picks', '--type', 'ou'], ('total',)),
+                       (['picks', '--type', 'ml'], ('ml',)),
+                       (['picks', '--type', 'spread'], ('spread',))):
+        cli.main(argv + ['--no-update'])
+        assert seen['markets'] == want
