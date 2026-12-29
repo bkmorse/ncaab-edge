@@ -13,8 +13,10 @@
     ncaab bet / parlay / bets        bet tracker
     ncaab rankings / tournament / lineup / teams
 
-Global options --out "Player" / --back "Player" (repeatable) override the
-automatic guess of which top players are unavailable.
+Options --out "Player" / --back "Player" (repeatable) override the automatic
+guess of which top players are unavailable. They, --no-update and
+--refresh-odds go before or after the command:
+    ncaab matchup fsu syracuse --out "Rancik" --back "Sadiq White"
 
 Command-line interface (argument parsing and dispatch).
 """
@@ -44,7 +46,25 @@ def main(argv=None):
     p.add_argument('--back', action='append', default=[], metavar='PLAYER',
                    help='Treat this player as available even if he missed '
                    'the last game (repeatable).')
+    # The same options also work after the command (`ncaab matchup fsu syracuse
+    # --out Rancik`), which is how most tools read. They get their own names
+    # here and are merged into the ones above after parsing.
+    common = argparse.ArgumentParser(add_help=False)
+    g = common.add_argument_group('options for any command (before or after it)')
+    g.add_argument('--no-update', dest='no_update_after', action='store_true',
+                   help='Use the saved model even if it is not from today.')
+    g.add_argument('--refresh-odds', dest='refresh_odds_after', action='store_true',
+                   help='Fetch new FanDuel/BetOnline odds now (3 credits).')
+    g.add_argument('--out', dest='out_after', action='append', default=[], metavar='PLAYER',
+                   help='Treat this player as unavailable (repeatable).')
+    g.add_argument('--back', dest='back_after', action='append', default=[], metavar='PLAYER',
+                   help='Treat this player as available (repeatable).')
     sub = p.add_subparsers(dest='cmd', required=True)
+    _add = sub.add_parser
+
+    def add_parser(name, **kw):
+        return _add(name, parents=[common], **kw)
+    sub.add_parser = add_parser
     up = sub.add_parser('update', help='Download new games and retrain the model.')
     up.add_argument('--install', action='store_true',
                     help='Retrain every morning automatically (macOS launchd)')
@@ -146,6 +166,10 @@ def main(argv=None):
     s = sub.add_parser('teams', help='List team names/abbreviations.')
     s.add_argument('search', nargs='?')
     args = p.parse_args(argv)
+    args.no_update = args.no_update or args.no_update_after
+    args.refresh_odds = args.refresh_odds or args.refresh_odds_after
+    args.out = args.out + args.out_after
+    args.back = args.back + args.back_after
 
     if args.cmd == 'update':
         if args.uninstall:

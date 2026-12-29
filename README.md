@@ -103,11 +103,12 @@ ESPN has no college injury reports, so the model assumes a top-3 player who
 missed his team's last game is still out. Override that when you know better:
 
 ```
-ncaab --back "Sadiq White" matchup fsu syracuse     # he's playing
-ncaab --out "Rancik" matchup fsu syracuse           # he's out
+ncaab matchup fsu syracuse --back "Sadiq White"     # he's playing
+ncaab matchup fsu syracuse --out "Rancik"           # he's out
 ```
 
-Both work with any command and can be repeated. Partial names work.
+Both work with any command, before or after it, and can be repeated. Partial
+names work.
 
 ### Comparing your own lines
 
@@ -245,8 +246,8 @@ ncaab bets --delete 3             # remove a mistaken entry
 ncaab update                      # retrain now (otherwise automatic once per day)
 ncaab update --install            # retrain every morning at 6 (--time 05:30 to change)
 ncaab update --uninstall
-ncaab --no-update daily           # skip the daily retrain
-ncaab --refresh-odds picks        # fetch fresh FanDuel/BetOnline odds (3 credits)
+ncaab daily --no-update           # skip the daily retrain
+ncaab picks --refresh-odds        # fetch fresh FanDuel/BetOnline odds (3 credits)
 ```
 
 ## How it works

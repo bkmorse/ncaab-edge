@@ -86,3 +86,19 @@ def test_refresh_needs_room_for_all_three_credits(quota_file):
     quota_file.write_text(json.dumps({'remaining': 400, 'day': date.today().isoformat(),
                                       'used_today': 4, 'allowance': 13}))
     assert odds.budget_status() == (400, 3)
+
+
+def test_global_options_work_after_the_command(monkeypatch):
+    from ncaab_edge import cli
+    seen = {}
+
+    class FakePredictor:
+        def __init__(self, auto_update=True, out=(), back=()):
+            seen.update(auto_update=auto_update, out=list(out), back=list(back))
+
+    monkeypatch.setattr(cli, 'Predictor', FakePredictor)
+    monkeypatch.setattr(cli, 'cmd_lineup', lambda args, pred: None)
+    cli.main(['--out', 'A', 'lineup', 'fsu', '--out', 'B', '--back', 'C', '--no-update'])
+    assert seen == {'auto_update': False, 'out': ['A', 'B'], 'back': ['C']}
+    cli.main(['lineup', 'fsu'])
+    assert seen == {'auto_update': True, 'out': [], 'back': []}
