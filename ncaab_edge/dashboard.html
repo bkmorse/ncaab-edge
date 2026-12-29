@@ -16,6 +16,7 @@
   --text-secondary: #666666;
   --series-1: #257de0;
   --series-2: #f47230;
+  --series-3: #00b894;
   --pos: #257de0;
   --neg: #ec4647;
   --good-text: #006c10;
@@ -33,6 +34,7 @@
     --text-secondary: #9c9c9c;
     --series-1: #338ced;
     --series-2: #e76624;
+    --series-3: #00a888;
     --pos: #338ced;
     --neg: #eb6263;
     --good-text: #4cc764;
@@ -52,7 +54,7 @@ header { display: flex; align-items: baseline; justify-content: space-between;
 h1 { font-size: 22px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
 h2 { font-size: 15px; margin: 0 0 2px; font-weight: 600; }
 .sub { color: var(--text-secondary); font-size: 13px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px; margin-bottom: 12px; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
   padding: 16px 18px; }
@@ -135,12 +137,34 @@ footer { color: var(--text-secondary); font-size: 12px; margin-top: 16px; }
     </div>
   </section>
 
+  <section class="grid2">
+    <div class="card">
+      <h2>Recommended picks</h2>
+      <div class="sub">Every pick the tool showed (ncaab picks, the alert, the watcher), units at 1 per pick</div>
+      <div class="chart" id="rec-units"></div>
+      <details><summary>Show data</summary><div class="table-wrap" id="rec-units-table"></div></details>
+    </div>
+    <div class="card">
+      <h2>Claimed vs actual win rate</h2>
+      <div class="sub">Graded recommendations, grouped by the win chance the tool claimed</div>
+      <div class="table-wrap" id="calib"></div>
+      <div class="table-wrap" id="bet-skip" style="margin-top:14px"></div>
+      <div class="sub" style="margin-top:10px">A few dozen picks say little: a 55% claim can
+        easily show 45% or 65% over 30 picks.</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Recent recommendations</h2>
+    <div class="table-wrap" id="recs"></div>
+  </section>
+
   <section class="card">
     <h2>Recent bets</h2>
     <div class="table-wrap" id="bets"></div>
   </section>
 
-  <footer>Built by <code>ncaab dashboard</code> from bets.csv and predictions.csv on this
+  <footer>Built by <code>ncaab dashboard</code> from bets.csv, picks_log.csv and predictions.csv on this
     computer. Run it again to refresh.</footer>
 </main>
 </div>
@@ -422,6 +446,51 @@ function render(D) {
     const note = el('div', {class: 'sub', style: 'margin-top:8px'},
       `Moneyline picks, live: ${ml.w}-${ml.l}, ${units(ml.roi * (ml.n + ml.p))}`);
     $('edges').appendChild(note);
+  }
+
+  const R = D.recs, ra = R.all;
+  tiles.append(tile('Recommended picks', ra.n ? `${ra.w}-${ra.l}${ra.p ? '-' + ra.p : ''}` : '-',
+    ra.n ? `${pct(ra.win)} won (claimed ${pct(ra.exp_win)}), ${units(ra.units)}`
+      : `${R.n} logged${ra.open ? ', ' + ra.open + ' open' : ''}`));
+  const rSeries = [
+    {name: 'Spreads', color: '--series-1', points: R.curves.spread || []},
+    {name: 'Moneylines', color: '--series-2', points: R.curves.ml || []},
+    {name: 'Over/unders', color: '--series-3', points: R.curves.total || []},
+  ].filter(se => se.points.length);
+  lineChart($('rec-units'), rSeries.length ? rSeries : [{name: 'Spreads', color: '--series-1', points: []}],
+    (v, axis) => axis ? (v > 0 ? '+' : '') + v + 'u' : units(v));
+  if (!rSeries.length) $('rec-units').firstChild.textContent = 'No graded recommendations yet. Picks are graded after the games finish.';
+  const rByDate = {};
+  rSeries.forEach(se => se.points.forEach(p => { (rByDate[p.x] = rByDate[p.x] || {})[se.name] = p.y; }));
+  table($('rec-units-table'), [{label: 'Date', key: 'd'},
+    ...rSeries.map(se => ({label: se.name, num: true, fmt: r => r[se.name] === undefined ? '' : units(r[se.name])}))],
+    Object.keys(rByDate).sort().map(d => ({d, ...rByDate[d]})));
+  if (!R.calib.length) {
+    $('calib').replaceChildren(el('div', {class: 'empty'}, 'Nothing graded yet.'));
+  } else {
+    table($('calib'), [{label: 'Claimed', key: 'bucket'}, {label: 'Picks', num: true, key: 'n'},
+      {label: 'Avg claimed', num: true, fmt: r => pct(r.claimed)},
+      {label: 'Actual', num: true, fmt: r => pct(r.actual),
+        cls: r => r.actual >= r.claimed ? 'won' : 'lost'}], R.calib);
+  }
+  if (R.bet) {
+    const row = (label, t) => ({label, rec: t.n ? `${t.w}-${t.l}${t.p ? '-' + t.p : ''}` : '-',
+      win: t.n ? pct(t.win) : '-', u: t.n ? units(t.units) : '-', open: t.open});
+    table($('bet-skip'), [{label: '', key: 'label'}, {label: 'Record', num: true, key: 'rec'},
+      {label: 'Win', num: true, key: 'win'}, {label: 'Units', num: true, key: 'u'},
+      {label: 'Open', num: true, key: 'open'}],
+      [row('Picks you bet', R.bet), row('Picks you skipped', R.skipped)]);
+  }
+  if (!R.recent.length) {
+    $('recs').replaceChildren(el('div', {class: 'empty'}, 'No recommendations logged yet. Run ncaab picks.'));
+  } else {
+    table($('recs'), [{label: 'Date', fmt: r => fmtDate(r.date)}, {label: 'Pick', key: 'bet'},
+      {label: 'Game', key: 'game'}, {label: 'Price', num: true, key: 'price'}, {label: 'Book', key: 'book'},
+      {label: 'EV', num: true, fmt: r => pct(r.ev)},
+      {label: 'Result', key: 'status', cls: r => r.status === 'won' ? 'won' : r.status === 'lost' ? 'lost' : ''},
+      {label: 'Units', num: true, fmt: r => r.units === null ? '' : units(r.units),
+        cls: r => r.units > 0 ? 'won' : r.units < 0 ? 'lost' : ''},
+      {label: 'CLV', num: true, key: 'clv'}, {label: 'You', key: 'you'}], R.recent);
   }
 
   if (!B.recent.length) {

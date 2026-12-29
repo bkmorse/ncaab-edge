@@ -551,6 +551,8 @@ def cmd_picklog(args, pred=None):
                  for tid, t in espn.d1_teams().items()}
     except Exception:
         pass
+    from . import bets
+    matched = picklog.match_bets(rows, bets.load())
     s = picklog.summarize(rows)
     print('Recommendations: %d picks, %s to %s (%d still open)\n' % (
         len(rows), min(r['game_date'] for r in rows), max(r['game_date'] for r in rows), s['open']))
@@ -579,6 +581,10 @@ def cmd_picklog(args, pred=None):
     line('All picks', rows)
     line('  Spreads', spreads)
     line('  Moneylines', mls, '%')
+    taken = [r for r in rows if r['id'] in matched]
+    if taken:
+        line('  Picks you bet', taken)
+        line('  Picks you skipped', [r for r in rows if r['id'] not in matched])
     print()
     for src, label in picklog.SOURCES.items():
         sub = [r for r in rows if r['source'] == src]
@@ -588,6 +594,12 @@ def cmd_picklog(args, pred=None):
         sub = [r for r in rows if lo <= float(r['ev']) < hi]
         if sub:
             line('  %s' % label, sub)
+    singles = [m for m in matched.values() if m['compare']]
+    if singles:
+        n = {k: sum(m['compare'] == k for m in singles) for k in ('better', 'same', 'worse')}
+        print('\nYour price vs the recommended one, on %d single bet%s: better %d, same %d, '
+              'worse %d' % (len(singles), '' if len(singles) == 1 else 's', n['better'],
+                            n['same'], n['worse']))
     print('\nExpected = the average win chance the tool claimed for these picks. Units: 1 per '
           'pick at the\nrecommended price. Stakes: profit following the suggested stake sizes. '
           'CLV: points better than\nthe closing spread (spread picks), or win-probability '
@@ -595,17 +607,23 @@ def cmd_picklog(args, pred=None):
 
     recent = sorted(rows, key=lambda r: (r['game_date'], int(r['id'])), reverse=True)[:args.n]
     print('\nMost recent %d:' % len(recent))
-    print('%-7s %-30s %6s %-10s %6s %-7s %7s %6s' % ('Date', 'Pick', 'Price', 'Book', 'EV',
-                                                    'Result', 'Units', 'CLV'))
+    print('%-7s %-30s %6s %-10s %6s %-13s %7s %6s  %s' % (
+        'Date', 'Pick', 'Price', 'Book', 'EV', 'Result', 'Units', 'CLV', 'You'))
     for r in recent:
         opp = names.get(r['opp_id'], '')
         bet = '%s %s %s' % (r['bet'], 'vs' if r['neutral'] == '1' or r['team_home'] == '1'
                             else '@', opp)
-        print('%-7s %-30s %6s %-10s %5.1f%% %-7s %7s %6s' % (
+        m = matched.get(r['id'])
+        you = ''
+        if m:
+            you = 'in parlay #%s' % m['bet_id'] if m['kind'] == 'parlay' else \
+                'bet #%s at %+g%s' % (m['bet_id'], float(m['price']),
+                                       ' (%s)' % m['compare'] if m['compare'] != 'same' else '')
+        print('%-7s %-30s %6s %-10s %5.1f%% %-13s %7s %6s  %s' % (
             date.fromisoformat(r['game_date']).strftime('%b %d'), bet[:30], r['price'],
             r['book'].replace('.ag', '')[:10], 100 * float(r['ev']),
             '%s %s-%s' % (r['status'], r['team_pts'], r['opp_pts']) if r['team_pts'] else r['status'],
-            '%+.2f' % float(r['units']) if r['units'] else '', r['clv']))
+            '%+.2f' % float(r['units']) if r['units'] else '', r['clv'], you))
 
 
 def _money_signed(x):

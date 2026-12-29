@@ -75,3 +75,44 @@ def test_over_under_pick_is_logged_and_graded(log, monkeypatch):
     r = picklog.load()[0]
     assert r['market'] == 'total' and r['line'] == '146.5'
     assert r['status'] == 'won' and r['clv'] == '+1.5'     # 150 > 146.5; close moved up
+
+
+def _graded(pid, market, team, status, units, game='1', line='7.5', price='-110', bet='A +7.5',
+            prob='0.55', day='2026-12-29'):
+    return {'id': str(pid), 'game_id': game, 'market': market, 'team_id': team, 'line': line,
+            'price': price, 'bet': bet, 'status': status, 'units': units, 'prob': prob,
+            'game_date': day, 'clv': '', 'stake': '', 'profit': '', 'team_pts': '70',
+            'opp_pts': '65'}
+
+
+def test_match_bets_singles_parlays_and_price():
+    import json
+    picks = [_graded(1, 'spread', 'A', 'won', '0.909'),
+             _graded(2, 'ml', 'B', 'lost', '-1', game='2', line='', price='+250', bet='B ML'),
+             _graded(3, 'total', 'H', 'open', '', game='3', line='146.5', bet='H over 146.5'),
+             _graded(4, 'spread', 'C', 'open', '', game='4')]
+    bets = [{'id': '1', 'kind': '', 'game_id': '1', 'team_id': 'A', 'market': '', 'line': '8',
+             'price': '-110'},                                   # half a point better
+            {'id': '2', 'kind': 'single', 'game_id': '2', 'team_id': 'B', 'market': 'ml',
+             'line': '0', 'price': '230'},                       # worse price
+            {'id': '3', 'kind': 'single', 'game_id': '3', 'team_id': 'H', 'market': 'total',
+             'side': 'over', 'line': '146.5', 'price': '-110'},
+            {'id': '4', 'kind': 'parlay', 'legs': json.dumps([
+                {'game_id': '4', 'team_id': 'C', 'line': 7.5, 'price': -110}])}]
+    m = picklog.match_bets(picks, bets)
+    assert m['1']['compare'] == 'better' and m['2']['compare'] == 'worse'
+    assert m['3']['compare'] == 'same'
+    assert m['4']['kind'] == 'parlay' and m['4']['compare'] is None
+    bets[2]['side'] = 'under'                                    # other side of the total
+    assert '3' not in picklog.match_bets(picks, bets)
+
+
+def test_day_report():
+    rows = [_graded(1, 'spread', 'A', 'won', '0.909'), _graded(2, 'ml', 'B', 'lost', '-1'),
+            _graded(3, 'ml', 'B', 'open', '', day='2026-12-30')]
+    lines = picklog.day_report(DAY, rows)
+    assert lines[0] == "Tue Dec 29's picks: 1-1, -0.09 units"
+    assert lines[1].startswith('  won   A +7.5') and lines[-1].startswith('All picks so far: 1-1')
+    from ncaab_edge import alert
+    assert alert._short_result(lines) == 'Yesterday 1-1, -0.09u. '
+    assert picklog.day_report(date(2026, 12, 28), rows) == []

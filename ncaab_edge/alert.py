@@ -61,10 +61,19 @@ def _q(text):
 def run(pred, day=None, n=5, always_notify=False):
     """Evaluate ``day``, save the report, notify. Returns (picks, report path)."""
     from .cmd_predict import print_picks
+    from . import picklog
     day = day or default_day()
+    results = []
+    try:
+        picklog.grade()
+        results = picklog.day_report(day - timedelta(days=1))
+    except Exception:   # offline: the picks still matter more
+        pass
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         print('ncaab-edge alert, %s\n' % datetime.now().strftime('%a %b %d %I:%M %p'))
+        if results:
+            print('\n'.join(results) + '\n')
         picks = print_picks(pred, day, n, source='alert')
     ALERTS_DIR.mkdir(parents=True, exist_ok=True)
     path = ALERTS_DIR / ('%s.txt' % day.isoformat())
@@ -72,15 +81,24 @@ def run(pred, day=None, n=5, always_notify=False):
     print(buf.getvalue(), end='')
     mark_seen(lined_games([day]))   # so the watcher doesn't repeat these
     when = 'today' if day == date.today() else day.strftime('%a %b %d')
+    yesterday = _short_result(results)
     if picks:
         top = picks[0]
         notify('ncaab-edge: %d pick%s for %s' % (len(picks), 's' if len(picks) > 1 else '', when),
-               '%s %+d @ %s (EV %+.1f%%). Full list: ncaab picks%s' % (
-                   top['label'].split(' (')[0], top['price'], top['book'], 100 * top['ev'],
-                   '' if day == date.today() else ' --date %s' % day))
-    elif always_notify:
-        notify('ncaab-edge', 'No picks for %s yet.' % when)
+               '%s%s %+d @ %s (EV %+.1f%%). Full list: ncaab picks%s' % (
+                   yesterday, top['label'].split(' (')[0], top['price'], top['book'],
+                   100 * top['ev'], '' if day == date.today() else ' --date %s' % day))
+    elif always_notify or yesterday:
+        notify('ncaab-edge', '%sNo picks for %s yet.' % (yesterday, when))
     return picks, path
+
+
+def _short_result(lines):
+    """'Yesterday 3-2, +0.80u. ' from day_report's first line, or ''."""
+    if not lines or 'still open.' in lines[0] and ', ' not in lines[0]:
+        return ''
+    rec = lines[0].split(': ', 1)[1].split(', beat')[0].split(' (')[0]
+    return 'Yesterday %s. ' % rec.replace(' units', 'u')
 
 
 # --------------------------------------------------------------------------

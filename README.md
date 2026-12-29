@@ -167,6 +167,14 @@ stakes, closing line value, and the win rate the tool claimed next to the
 real one. It also breaks results down by market, by where the pick came from
 and by estimated EV, and lists the latest picks.
 
+Picks are matched to your bet log automatically (same game, market and side,
+singles or parlay legs), so `picklog` compares the picks you bet with the ones
+you skipped, and shows whether your price was better, the same or worse than
+the recommended one. The 9 pm alert starts with yesterday's results ("Mon Dec
+28's picks: 3-2, +0.80 units, beat the close on 4 of 5"), and `ncaab
+dashboard` charts the log: units over time, claimed vs actual win rate, and
+picks you bet vs skipped.
+
 ### Prediction log
 
 ```

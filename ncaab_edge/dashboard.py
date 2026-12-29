@@ -10,13 +10,15 @@ then opens it in the browser. It shows:
   - closing line value of each graded spread pick
   - live win rate by edge size next to the backtest's
   - your recent bets
+  - the recommendations log (every pick the tool showed): units over time,
+    claimed vs actual win rates, picks you bet vs skipped, recent picks
 """
 import json
 import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-from . import bets, espn, model, settings, tracking
+from . import bets, espn, model, picklog, settings, tracking
 from .paths import HOME
 
 OUT_FILE = HOME / 'dashboard.html'
@@ -101,6 +103,59 @@ def pick_data(rows, names):
             'logged': len(rows), 'graded': len(graded)}
 
 
+CLAIM_BUCKETS = [(0, 0.30, 'Under 30%'), (0.30, 0.50, '30-50%'), (0.50, 0.54, '50-54%'),
+                 (0.54, 0.56, '54-56%'), (0.56, 1.01, '56% and up')]
+
+
+def rec_data(rows, bet_rows, names):
+    """The recommendations log: units by market over time, claimed vs actual
+    win rates, bet vs skipped, recent picks."""
+    matched = picklog.match_bets(rows, bet_rows)
+    done = sorted((r for r in rows if r['status'] in ('won', 'lost', 'push')),
+                  key=lambda r: (r['game_date'], int(r['id'])))
+    curves = {}
+    for market in ('spread', 'ml', 'total'):
+        pts, units = [], 0.0
+        for r in done:
+            if r['market'] != market:
+                continue
+            units += float(r['units'])
+            if pts and pts[-1]['x'] == r['game_date']:
+                pts[-1]['y'] = round(units, 2)
+            else:
+                pts.append({'x': r['game_date'], 'y': round(units, 2)})
+        curves[market] = pts
+    calib = []
+    for lo, hi, label in CLAIM_BUCKETS:
+        sub = [r for r in done if r['status'] != 'push' and lo <= float(r['prob']) < hi]
+        if sub:
+            calib.append({'bucket': label, 'n': len(sub),
+                          'claimed': sum(float(r['prob']) for r in sub) / len(sub),
+                          'actual': sum(r['status'] == 'won' for r in sub) / len(sub)})
+
+    def summary(rs):
+        t = picklog.summarize(rs)
+        sp = picklog.summarize([r for r in rs if r['market'] == 'spread'])
+        return {k: t[k] for k in ('w', 'l', 'p', 'n', 'win', 'units', 'roi', 'open',
+                                  'exp_win')} | {'clv': sp['clv'], 'beat': sp['beat'],
+                                                 'n_clv': sp['n_clv']}
+    recent = []
+    for r in sorted(rows, key=lambda r: (r['game_date'], int(r['id'])), reverse=True)[:25]:
+        m = matched.get(r['id'])
+        recent.append({
+            'date': r['game_date'], 'bet': r['bet'],
+            'game': ('vs ' if r['team_home'] == '1' or r['neutral'] == '1' else 'at ')
+            + names.get(r['opp_id'], r['opp_id']),
+            'price': r['price'], 'book': r['book'].replace('.ag', ''), 'ev': float(r['ev']),
+            'status': r['status'], 'units': float(r['units']) if r['units'] else None,
+            'clv': r['clv'],
+            'you': '' if not m else ('parlay' if m['kind'] == 'parlay' else 'bet')})
+    return {'curves': curves, 'calib': calib, 'all': summary(rows),
+            'bet': summary([r for r in rows if r['id'] in matched]) if matched else None,
+            'skipped': summary([r for r in rows if r['id'] not in matched]) if matched
+            else None, 'recent': recent, 'n': len(rows)}
+
+
 def edge_table(rows):
     """Live spread record by edge size next to the backtest's closing-line rate."""
     try:
@@ -124,12 +179,16 @@ def build():
     except Exception:  # offline: show what's already settled
         pass
     names = _names()
+    try:
+        picklog.grade()
+    except Exception:
+        pass
     bet_rows, pred_rows = bets.load(), tracking.load()
     sizing = settings.status(settle=False)
     return {'generated': datetime.now().strftime('%b %d, %Y %I:%M %p'),
             'bankroll': sizing['bankroll'], 'start': sizing['start'],
             'bets': bet_data(bet_rows, names), 'picks': pick_data(pred_rows, names),
-            'edges': edge_table(pred_rows)}
+            'edges': edge_table(pred_rows), 'recs': rec_data(picklog.load(), bet_rows, names)}
 
 
 def render(data):

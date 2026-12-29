@@ -173,3 +173,28 @@ def test_early_season_backup_model_flag():
     assert slate.early_backup_flag(g).startswith('early season with no Torvik')
     assert slate.early_backup_flag(dict(g, day=date(2027, 1, 5))) is None
     assert slate.early_backup_flag(dict(g, used_tv=True)) is None
+
+
+def test_spread_absence_note(monkeypatch):
+    import pandas as pd
+    from datetime import date
+    from ncaab_edge import slate
+    monkeypatch.setattr(slate, 'market_line', lambda comp: (None, None))
+    monkeypatch.setattr(slate, 'postseason_flag', lambda pred, g: None)
+
+    class P:
+        teams = {'U': {'abbreviation': 'UCLA'}}
+
+        def lineup(self, tid):
+            return pd.DataFrame({'player': ['Trent Perry'], 'team_id': ['U'], 'out': [True]}) \
+                if tid == 'U' else pd.DataFrame({'player': [], 'team_id': [], 'out': []})
+
+    g = {'hid': 'U', 'aid': 'S', 'comp': {}, 'torvik': float('nan'), 'used_tv': True,
+         'day': date(2027, 1, 5), 'healthy_margin': -5.0,
+         'spread': {'edge': 6.0, 'line': 9.5}}   # home +9.5, model: home loses by 3.5 -> 6 pts
+    flags, major = slate._spread_flags(P(), g)   # if he plays: home loses by 5 -> 4.5 pts
+    assert not major and flags == [
+        'assumes Trent Perry (UCLA) is out: 4.5-pt edge if everyone plays (still a pick)']
+    g['healthy_margin'] = -8.0                       # 1.5-pt edge if he plays: held back
+    flags, major = slate._spread_flags(P(), g)
+    assert major and flags[0].startswith('edge depends on Trent Perry (UCLA) being out')

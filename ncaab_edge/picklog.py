@@ -188,3 +188,94 @@ def summarize(rows):
             'open': sum(r['status'] == 'open' for r in rows),
             'exp_win': (sum(float(r['prob']) for r in done if r['status'] != 'push') /
                         (w + lost)) if w + lost else None}
+
+
+# --------------------------------------------------------------------------
+# Picks you bet (matched against your bet log, bets.csv)
+# --------------------------------------------------------------------------
+def _bet_legs(bet_rows):
+    """(leg, parent bet) for every single bet and every parlay leg."""
+    import json
+    for b in bet_rows:
+        if b.get('kind') == 'parlay':
+            for leg in json.loads(b.get('legs') or '[]'):
+                yield leg, b
+        elif b.get('game_id'):
+            yield b, b
+
+
+def _same_bet(pick, leg):
+    market = leg.get('market') or 'spread'
+    if str(leg.get('game_id')) != pick['game_id'] or market != pick['market']:
+        return False
+    if market == 'total':
+        return (leg.get('side') or '').lower() in pick['bet'].lower().split()
+    return str(leg.get('team_id')) == pick['team_id']
+
+
+def match_bets(rows, bet_rows):
+    """{pick id: {'kind': 'single'|'parlay', 'bet_id', 'line', 'price', 'compare'}} for
+    the picks you bet. ``compare`` (singles only) is 'better', 'same' or 'worse':
+    your number against the recommended one (the line first, then the price)."""
+    out = {}
+    legs = list(_bet_legs(bet_rows))
+    for r in rows:
+        for leg, parent in legs:
+            if not _same_bet(r, leg):
+                continue
+            single = parent.get('kind') != 'parlay'
+            m = {'kind': 'single' if single else 'parlay', 'bet_id': parent['id'],
+                 'line': leg.get('line'), 'price': leg.get('price') if not single
+                 else parent.get('price'), 'compare': None}
+            if single:
+                m['compare'] = _compare(r, m)
+            if r['id'] not in out or (single and out[r['id']]['kind'] == 'parlay'):
+                out[r['id']] = m
+    return out
+
+
+def _compare(pick, m):
+    """'better' / 'same' / 'worse' for your bet vs the recommended number."""
+    try:
+        price, rec_price = float(m['price']), float(pick['price'])
+    except (TypeError, ValueError):
+        return None
+    if pick['market'] in ('spread', 'total') and pick['line'] and m['line'] not in (None, ''):
+        mine, rec = float(m['line']), float(pick['line'])
+        if pick['market'] == 'total' and 'over' in pick['bet'].lower().split():
+            mine, rec = -mine, -rec          # a lower total is better for an over
+        if abs(mine - rec) >= 0.25:
+            return 'better' if mine > rec else 'worse'
+    a, b = _profit(price), _profit(rec_price)
+    return 'same' if abs(a - b) < 1e-9 else ('better' if a > b else 'worse')
+
+
+# --------------------------------------------------------------------------
+# One day's results (for the evening alert)
+# --------------------------------------------------------------------------
+def day_report(day, rows=None):
+    """Lines describing how ``day``'s recommendations did, or [] if none."""
+    rows = load() if rows is None else rows
+    mine = [r for r in rows if r['game_date'] == day.isoformat()]
+    if not mine:
+        return []
+    s = summarize(mine)
+    head = '%s\'s picks: ' % day.strftime('%a %b %-d')
+    if not s['n'] and not s['p']:
+        return [head + '%d still open.' % s['open']]
+    text = head + '%d-%d%s, %+.2f units' % (s['w'], s['l'], '-%d' % s['p'] if s['p'] else '',
+                                           s['units'])
+    if s['n_clv']:
+        text += ', beat the close on %d of %d' % (s['beat'], s['n_clv'])
+    if s['open']:
+        text += ' (%d still open)' % s['open']
+    lines = [text]
+    for r in sorted(mine, key=lambda r: int(r['id'])):
+        if r['status'] in ('won', 'lost', 'push'):
+            lines.append('  %-5s %s %s (%s-%s)' % (r['status'], r['bet'], r['price'],
+                                                  r['team_pts'], r['opp_pts']))
+    total = summarize(rows)
+    if total['n']:
+        lines.append('All picks so far: %d-%d, %+.2f units' % (total['w'], total['l'],
+                                                              total['units']))
+    return lines

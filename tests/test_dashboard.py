@@ -51,3 +51,25 @@ def test_render_embeds_data_safely():
 
 def test_totals_are_not_default_picks():
     assert 'total' not in slate.DEFAULT_MARKETS
+
+
+def test_recommendations_section():
+    from ncaab_edge import dashboard
+    rows = [{'id': '1', 'game_date': '2026-12-29', 'market': 'spread', 'status': 'won',
+             'units': '0.909', 'prob': '0.552', 'bet': 'A +7.5', 'team_home': '0',
+             'neutral': '0', 'opp_id': 'H', 'price': '-110', 'book': 'BetOnline.ag',
+             'ev': '0.05', 'clv': '+1.0', 'game_id': '1', 'team_id': 'A', 'line': '7.5',
+             'stake': '', 'profit': '', 'team_pts': '70', 'opp_pts': '75'},
+            {'id': '2', 'game_date': '2026-12-30', 'market': 'ml', 'status': 'lost',
+             'units': '-1.000', 'prob': '0.23', 'bet': 'B ML', 'team_home': '1',
+             'neutral': '0', 'opp_id': 'X', 'price': '+385', 'book': 'FanDuel', 'ev': '0.11',
+             'clv': '', 'game_id': '2', 'team_id': 'B', 'line': '', 'stake': '', 'profit': '',
+             'team_pts': '60', 'opp_pts': '70'}]
+    bets = [{'id': '9', 'kind': 'single', 'game_id': '2', 'team_id': 'B', 'market': 'ml',
+             'line': '0', 'price': '385'}]
+    d = dashboard.rec_data(rows, bets, {'H': 'Home U'})
+    assert d['curves']['spread'] == [{'x': '2026-12-29', 'y': 0.91}]
+    assert [c['bucket'] for c in d['calib']] == ['Under 30%', '54-56%']
+    assert d['bet']['l'] == 1 and d['skipped']['w'] == 1
+    assert d['recent'][0]['you'] == 'bet' and d['recent'][1]['game'] == 'at Home U'
+    assert '/*DATA*/' not in dashboard.render({'x': 1})

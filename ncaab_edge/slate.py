@@ -128,14 +128,22 @@ def _ml_absence_flag(pred, g, b, min_ml):
     ev = p * american_to_profit(b['price']) - (1 - p)
     if ev >= min_ml and b['ev'] - ev < 0.02:
         return None
-    outs = ['%s (%s)' % (r.player, pred.teams[r.team_id]['abbreviation'])
-            for tid in (g['hid'], g['aid']) for r in pred.lineup(tid).itertuples() if r.out]
-    who = ', '.join(outs) or 'absences'
+    who = _outs(pred, g)
     if ev < min_ml:
         return 'edge depends on %s being out (EV %+.1f%% if everyone plays)' % (
             who, 100 * ev), True
     return 'assumes %s is out: EV %+.1f%% if everyone plays (still a pick)' % (
         who, 100 * ev), False
+
+
+ABSENCE_NOTE_PTS = 1.5   # a guessed absence worth this much of a spread edge gets a note
+
+
+def _outs(pred, g):
+    """'Trent Perry (UCLA), ...': the top players assumed out in this game."""
+    outs = ['%s (%s)' % (r.player, pred.teams[r.team_id]['abbreviation'])
+            for tid in (g['hid'], g['aid']) for r in pred.lineup(tid).itertuples() if r.out]
+    return ', '.join(outs) or 'absences'
 
 
 def _spread_flags(pred, g):
@@ -154,13 +162,14 @@ def _spread_flags(pred, g):
             flags.append('line moved %.1f pts toward this side since opening (good sign)'
                          % against)
     h_edge = g['healthy_margin'] + best['line']
-    if (h_edge >= 0) != home_side or abs(h_edge) < 3 <= abs(best['edge']):
-        outs = ['%s (%s)' % (r.player, pred.teams[r.team_id]['abbreviation'])
-                for tid in (g['hid'], g['aid']) for r in pred.lineup(tid).itertuples() if r.out]
+    same_side = (h_edge >= 0) == home_side
+    if not same_side or abs(h_edge) < 3 <= abs(best['edge']):
         flags.append('edge depends on %s being out (%.1f pts if everyone plays)'
-                     % (', '.join(outs) or 'absences',
-                        abs(h_edge) if (h_edge >= 0) == home_side else -abs(h_edge)))
+                     % (_outs(pred, g), abs(h_edge) if same_side else -abs(h_edge)))
         major = True
+    elif abs(best['edge']) - abs(h_edge) >= ABSENCE_NOTE_PTS:
+        flags.append('assumes %s is out: %.1f-pt edge if everyone plays (still a pick)'
+                     % (_outs(pred, g), abs(h_edge)))
     if np.isfinite(g['torvik']):
         tv_edge = g['torvik'] + best['line']
         flags.append('Torvik agrees' if (tv_edge >= 0) == home_side
