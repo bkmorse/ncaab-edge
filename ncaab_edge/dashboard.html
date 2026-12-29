@@ -155,11 +155,6 @@ footer { color: var(--text-secondary); font-size: 12px; margin-top: 16px; }
   </section>
 
   <section class="card">
-    <h2>Recent recommendations</h2>
-    <div class="table-wrap" id="recs"></div>
-  </section>
-
-  <section class="card">
     <h2>Recent bets</h2>
     <div class="table-wrap" id="bets"></div>
   </section>
@@ -481,18 +476,6 @@ function render(D) {
       {label: 'Open', num: true, key: 'open'}],
       [row('Picks you bet', R.bet), row('Picks you skipped', R.skipped)]);
   }
-  if (!R.recent.length) {
-    $('recs').replaceChildren(el('div', {class: 'empty'}, 'No recommendations logged yet. Run ncaab picks.'));
-  } else {
-    table($('recs'), [{label: 'Date', fmt: r => fmtDate(r.date)}, {label: 'Pick', key: 'bet'},
-      {label: 'Game', key: 'game'}, {label: 'Price', num: true, key: 'price'}, {label: 'Book', key: 'book'},
-      {label: 'EV', num: true, fmt: r => pct(r.ev)},
-      {label: 'Result', key: 'status', cls: r => r.status === 'won' ? 'won' : r.status === 'lost' ? 'lost' : ''},
-      {label: 'Units', num: true, fmt: r => r.units === null ? '' : units(r.units),
-        cls: r => r.units > 0 ? 'won' : r.units < 0 ? 'lost' : ''},
-      {label: 'CLV', num: true, key: 'clv'}, {label: 'You', key: 'you'}], R.recent);
-  }
-
   if (!B.recent.length) {
     $('bets').replaceChildren(el('div', {class: 'empty'}, 'No bets logged yet. Log one with ncaab bet.'));
   } else {

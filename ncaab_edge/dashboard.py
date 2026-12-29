@@ -11,7 +11,7 @@ then opens it in the browser. It shows:
   - live win rate by edge size next to the backtest's
   - your recent bets
   - the recommendations log (every pick the tool showed): units over time,
-    claimed vs actual win rates, picks you bet vs skipped, recent picks
+    claimed vs actual win rates, picks you bet vs skipped
 """
 import json
 import webbrowser
@@ -109,7 +109,7 @@ CLAIM_BUCKETS = [(0, 0.30, 'Under 30%'), (0.30, 0.50, '30-50%'), (0.50, 0.54, '5
 
 def rec_data(rows, bet_rows, names):
     """The recommendations log: units by market over time, claimed vs actual
-    win rates, bet vs skipped, recent picks."""
+    win rates, bet vs skipped."""
     matched = picklog.match_bets(rows, bet_rows)
     done = sorted((r for r in rows if r['status'] in ('won', 'lost', 'push')),
                   key=lambda r: (r['game_date'], int(r['id'])))
@@ -139,21 +139,10 @@ def rec_data(rows, bet_rows, names):
         return {k: t[k] for k in ('w', 'l', 'p', 'n', 'win', 'units', 'roi', 'open',
                                   'exp_win')} | {'clv': sp['clv'], 'beat': sp['beat'],
                                                  'n_clv': sp['n_clv']}
-    recent = []
-    for r in sorted(rows, key=lambda r: (r['game_date'], int(r['id'])), reverse=True)[:25]:
-        m = matched.get(r['id'])
-        recent.append({
-            'date': r['game_date'], 'bet': r['bet'],
-            'game': ('vs ' if r['team_home'] == '1' or r['neutral'] == '1' else 'at ')
-            + names.get(r['opp_id'], r['opp_id']),
-            'price': r['price'], 'book': r['book'].replace('.ag', ''), 'ev': float(r['ev']),
-            'status': r['status'], 'units': float(r['units']) if r['units'] else None,
-            'clv': r['clv'],
-            'you': '' if not m else ('parlay' if m['kind'] == 'parlay' else 'bet')})
     return {'curves': curves, 'calib': calib, 'all': summary(rows),
             'bet': summary([r for r in rows if r['id'] in matched]) if matched else None,
             'skipped': summary([r for r in rows if r['id'] not in matched]) if matched
-            else None, 'recent': recent, 'n': len(rows)}
+            else None, 'n': len(rows)}
 
 
 def edge_table(rows):

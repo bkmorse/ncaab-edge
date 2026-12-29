@@ -71,5 +71,5 @@ def test_recommendations_section():
     assert d['curves']['spread'] == [{'x': '2026-12-29', 'y': 0.91}]
     assert [c['bucket'] for c in d['calib']] == ['Under 30%', '54-56%']
     assert d['bet']['l'] == 1 and d['skipped']['w'] == 1
-    assert d['recent'][0]['you'] == 'bet' and d['recent'][1]['game'] == 'at Home U'
+    assert 'recent' not in d
     assert '/*DATA*/' not in dashboard.render({'x': 1})
