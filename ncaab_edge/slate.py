@@ -93,6 +93,21 @@ def evaluate(pred, day, log=True, fetch_odds=True, quiet=False):
     return out
 
 
+EARLY_MONTHS = (11, 12)
+
+
+def early_backup_flag(g):
+    """Warning (holds the pick back) for a November-December game rated by the
+    ESPN-only backup model, i.e. with no Torvik prediction. Rosters turn over
+    every year and early on a team's stats are only a few games deep: in
+    backtests, backup-model edges of 3+ pts covered 51.4% of 3,233 bets in
+    Nov-Dec (52.4% breaks even at -110); from January on, 53%."""
+    if g.get('used_tv', True) or g['day'].month not in EARLY_MONTHS:
+        return None
+    return ('early season with no Torvik rating: the ESPN-only model\'s picks have been '
+            'coin flips in Nov-Dec (51% in backtests)')
+
+
 def _ml_absence_flag(pred, g, b, min_ml):
     """(text, major) about a guessed absence behind a moneyline bet, or None.
 
@@ -155,6 +170,10 @@ def _spread_flags(pred, g):
     post = postseason_flag(pred, g)
     if post:
         flags.append(post)
+    early = early_backup_flag(g)
+    if early:
+        flags.insert(0, early)
+        major = True
     return flags, major
 
 
@@ -226,10 +245,13 @@ def candidates(pred, games, sizing, markets=DEFAULT_MARKETS,
             absent = _ml_absence_flag(pred, g, b, min_ml)
             if absent:
                 flags.insert(0, absent[0])
+            early = early_backup_flag(g)
+            if early:
+                flags.insert(0, early)
             per_game.append({
                 'market': 'ml', 'label': '%s ML' % team, 'bet': '%s ML' % team,
                 'price': b['price'], 'book': b['book'], 'ev': b['ev'], 'prob': b['prob'],
-                'break_even': b['break_even'], 'flags': flags, 'major': bool(absent and absent[1]), 'g': g,
+                'break_even': b['break_even'], 'flags': flags, 'major': bool(early or (absent and absent[1])), 'g': g,
                 'why': 'Model (%s): %s win chance %.1f%% (market %.1f%%, model alone %.1f%%) '
                        'vs %.1f%% needed' % (
                            g['model'], team, 100 * b['prob'], 100 * b['market_prob'],

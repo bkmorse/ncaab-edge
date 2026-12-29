@@ -163,7 +163,7 @@ def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=F
         w = max(len(c['label'].split(' (')[0]) for c in skipped[:5])
         for c in skipped[:5]:
             why = '; '.join(_short_flag(f) for f in c['flags']
-                            if 'AGAINST' in f or 'depends' in f)
+                            if 'AGAINST' in f or 'depends' in f or f.startswith('early season'))
             print('  %-*s  %5s  %-11s EV %+5.1f%%   %s' % (
                 w, c['label'].split(' (')[0], fmt_price(c['price']), _book(c['book']),
                 100 * c['ev'], why))
@@ -236,6 +236,8 @@ def _pick_table(picks, sizing, bold, dim):
 
 
 def _short_flag(f):
+    if f.startswith('early season with no Torvik'):
+        return 'no Torvik rating this early in the season (these have been coin flips)'
     f = f.replace(' since opening', '').replace(' pts AGAINST this side', ' pts against it')
     f = f.replace(' (good sign)', ' (good sign)')
     if f.startswith('edge depends on '):    # 'edge depends on X being out (2.6 pts if ...)'

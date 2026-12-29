@@ -164,3 +164,12 @@ def test_moneyline_absence_check(monkeypatch):
     text, major = slate._ml_absence_flag(P(), dict(g, healthy_margin=9.5), b, 0.03)
     assert major and text.startswith('edge depends on Trent Perry (UCLA) being out')
     assert slate._ml_absence_flag(P(), dict(g, healthy_margin=5.2), b, 0.03) is None
+
+
+def test_early_season_backup_model_flag():
+    from datetime import date
+    from ncaab_edge import slate
+    g = {'used_tv': False, 'day': date(2026, 12, 5)}
+    assert slate.early_backup_flag(g).startswith('early season with no Torvik')
+    assert slate.early_backup_flag(dict(g, day=date(2027, 1, 5))) is None
+    assert slate.early_backup_flag(dict(g, used_tv=True)) is None

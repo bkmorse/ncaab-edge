@@ -478,6 +478,12 @@ GitHub Actions runs both on every push, on Python 3.10-3.14
   2 times in 3, and it can't tell an injury from a coach's decision. Check
   the news and use `--out`/`--back`.
 - **Early season** predictions (a team's first 4 games) are the weakest.
+  Rosters turn over every year, so in November a team's stats are only a
+  few games deep; Torvik's preseason ratings (built from rosters, transfers
+  and recruits) carry the model until then. Without Torvik, edges of 3+
+  points covered just 51.4% in November and December, so picks from the
+  ESPN-only backup model are held back in those months. (Torvik covers
+  nearly every game, so this only matters if his site is down.)
 - **`daily --date` for a past date** uses today's team stats, so its
   correct/missed tally looks better than a real forecast would have.
 - **Unofficial data sources.** ESPN's API and Torvik's files are free and
