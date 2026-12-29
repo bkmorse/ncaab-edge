@@ -10,6 +10,7 @@ cache/
 # Personal: your bet log
 bets.csv
 predictions.csv
+picks_log.csv
 settings.json
 alerts/
 /dashboard.html

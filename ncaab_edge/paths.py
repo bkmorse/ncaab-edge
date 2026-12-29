@@ -37,5 +37,6 @@ PROFILES_PATH = DATA_DIR / 'profiles.csv'
 ROTATION_PATH = DATA_DIR / 'rotation.csv'
 LAST_GAMES_PATH = DATA_DIR / 'last_games.csv'
 PREDICTIONS_FILE = HOME / 'predictions.csv'   # every pre-game prediction, graded later
+PICKS_LOG_FILE = HOME / 'picks_log.csv'       # every recommended bet, graded later
 SETTINGS_FILE = HOME / 'settings.json'         # bankroll and bet sizing
 ALERTS_DIR = HOME / 'alerts'                   # nightly alert reports and logs

@@ -65,7 +65,7 @@ def run(pred, day=None, n=5, always_notify=False):
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         print('ncaab-edge alert, %s\n' % datetime.now().strftime('%a %b %d %I:%M %p'))
-        picks = print_picks(pred, day, n)
+        picks = print_picks(pred, day, n, source='alert')
     ALERTS_DIR.mkdir(parents=True, exist_ok=True)
     path = ALERTS_DIR / ('%s.txt' % day.isoformat())
     path.write_text(buf.getvalue())
@@ -152,6 +152,8 @@ def watch(make_pred, now=None, n=5):
         picks += [c for c in slate.candidates(pred, games, sizing) if not c['major']]
     mark_seen(new, now)
     picks.sort(key=lambda c: -c['ev'])
+    from . import picklog
+    picklog.record(picks[:n], 'watch')
     _log_watch(now, new, picks, notes)
     if picks:
         top = picks[0]

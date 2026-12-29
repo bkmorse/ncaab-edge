@@ -4,7 +4,8 @@ from datetime import date, timedelta
 
 import numpy as np
 
-from . import bracket, data, espn, features, model, odds, settings, slate, torvik, tracking
+from . import (bracket, data, espn, features, model, odds, picklog, settings, slate, torvik,
+               tracking)
 from .market import (SHORT_BOOK, VALUE_EDGE, all_lines, best_line,
                      bet_view, fmt_pct, fmt_price, hist, market_line, stake_for)
 
@@ -120,10 +121,11 @@ MARKET_NAME = {'spread': 'Spread', 'total': 'Total', 'ml': 'Moneyline'}
 
 def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=False,
                 min_spread=slate.MIN_SPREAD_EDGE, min_total=slate.MIN_TOTAL_EDGE,
-                min_ml=slate.MIN_ML_EV):
+                min_ml=slate.MIN_ML_EV, source='picks'):
     picks, skipped, cands, sizing, games = pick_list(
         pred, day, n, markets, include_flagged, min_spread=min_spread,
         min_total=min_total, min_ml=min_ml)
+    picklog.record(picks, source)   # the recommendations log (`ncaab picklog`)
     if not games:
         print('No upcoming D1 games with data on %s.' % day)
         return picks
@@ -420,3 +422,82 @@ def cmd_teams(args, pred):
         if q in text:
             print('%-6s %-28s %s' % (t['abbreviation'], t['location'],
                                      t['displayName']))
+
+
+def cmd_picklog(args, pred=None):
+    """How the recommended bets did (the picks log)."""
+    n = picklog.grade()
+    if n:
+        print('Graded %d finished pick%s.\n' % (n, '' if n == 1 else 's'))
+    rows = picklog.load()
+    if args.since:
+        rows = [r for r in rows if r['game_date'] >= args.since]
+    if not rows:
+        print('No recommendations logged yet. Every pick shown by `ncaab picks`, the evening '
+              'alert or the line watcher is saved automatically.')
+        return
+    names = {}
+    try:
+        names = {tid: t.get('shortDisplayName') or t.get('location') or tid
+                 for tid, t in espn.d1_teams().items()}
+    except Exception:
+        pass
+    s = picklog.summarize(rows)
+    print('Recommendations: %d picks, %s to %s (%d still open)\n' % (
+        len(rows), min(r['game_date'] for r in rows), max(r['game_date'] for r in rows), s['open']))
+    head = '%-22s %-9s %-15s %-9s %-8s %-8s %-9s %s'
+    print(head % ('', 'Record', 'Win % (95%)', 'Expected', 'Units', 'ROI', 'Stakes', 'CLV'))
+
+    def line(label, rs, clv_unit=' pts'):
+        t = picklog.summarize(rs)
+        if clv_unit == ' pts':   # mixed rows: CLV of the spread picks only (in points)
+            sp = picklog.summarize([r for r in rs if r['market'] == 'spread'])
+            t.update(clv=sp['clv'], beat=sp['beat'], n_clv=sp['n_clv'])
+        if not t['n'] and not t['p']:
+            print('%-22s %s' % (label, '-  (%d open)' % t['open'] if t['open'] else '-'))
+            return
+        lo, hi = _interval(t['w'], t['n'])
+        clv = '' if t['clv'] is None else '%+.1f%s (beat close %d/%d)' % (
+            t['clv'], clv_unit, t['beat'], t['n_clv'])
+        print(head % (label, '%d-%d%s' % (t['w'], t['l'], '-%d' % t['p'] if t['p'] else ''),
+                      '%.0f%% (%.0f-%.0f)' % (100 * t['win'], 100 * lo, 100 * hi) if t['n'] else '-',
+                      '%.1f%%' % (100 * t['exp_win']) if t['exp_win'] else '-',
+                      '%+.2fu' % t['units'], '%+.1f%%' % (100 * t['roi']),
+                      _money_signed(t['profit']) if t['staked'] else '-', clv))
+
+    spreads = [r for r in rows if r['market'] == 'spread']
+    mls = [r for r in rows if r['market'] == 'ml']
+    line('All picks', rows)
+    line('  Spreads', spreads)
+    line('  Moneylines', mls, '%')
+    print()
+    for src, label in picklog.SOURCES.items():
+        sub = [r for r in rows if r['source'] == src]
+        if sub:
+            line('  From %s' % label, sub)
+    for lo, hi, label in ((0, 0.06, 'EV under 6%'), (0.06, 0.10, 'EV 6-10%'), (0.10, 9, 'EV 10%+')):
+        sub = [r for r in rows if lo <= float(r['ev']) < hi]
+        if sub:
+            line('  %s' % label, sub)
+    print('\nExpected = the average win chance the tool claimed for these picks. Units: 1 per '
+          'pick at the\nrecommended price. Stakes: profit following the suggested stake sizes. '
+          'CLV: points better than\nthe closing spread (spread picks), or win-probability '
+          'points better than the closing\nmoneyline (moneyline row).')
+
+    recent = sorted(rows, key=lambda r: (r['game_date'], int(r['id'])), reverse=True)[:args.n]
+    print('\nMost recent %d:' % len(recent))
+    print('%-7s %-30s %6s %-10s %6s %-7s %7s %6s' % ('Date', 'Pick', 'Price', 'Book', 'EV',
+                                                    'Result', 'Units', 'CLV'))
+    for r in recent:
+        opp = names.get(r['opp_id'], '')
+        bet = '%s %s %s' % (r['bet'], 'vs' if r['neutral'] == '1' or r['team_home'] == '1'
+                            else '@', opp)
+        print('%-7s %-30s %6s %-10s %5.1f%% %-7s %7s %6s' % (
+            date.fromisoformat(r['game_date']).strftime('%b %d'), bet[:30], r['price'],
+            r['book'].replace('.ag', '')[:10], 100 * float(r['ev']),
+            '%s %s-%s' % (r['status'], r['team_pts'], r['opp_pts']) if r['team_pts'] else r['status'],
+            '%+.2f' % float(r['units']) if r['units'] else '', r['clv']))
+
+
+def _money_signed(x):
+    return ('+' if x >= 0 else '-') + _money(abs(x))

@@ -1,0 +1,59 @@
+from datetime import date
+
+import pytest
+
+from ncaab_edge import picklog
+
+DAY = date(2026, 12, 29)
+
+
+def _cand(market, gid='1', edge=5.0, line=-7.5, side='home', price=-110, ev=0.05, stake=10.0):
+    g = {'event': {'id': gid}, 'day': DAY, 'hid': 'H', 'aid': 'A', 'neutral': False,
+         'spread': {'line': line, 'edge': edge}, 'ml': {'side': side}}
+    return {'market': market, 'g': g, 'label': 'Team +7.5 (half stake)', 'price': price,
+            'book': 'FanDuel', 'prob': 0.56, 'ev': ev, 'stake_pct': 0.02, 'stake': stake,
+            'flags': ['Torvik agrees']}
+
+
+@pytest.fixture
+def log(tmp_path, monkeypatch):
+    monkeypatch.setattr(picklog, 'PICKS_LOG_FILE', tmp_path / 'picks_log.csv')
+
+
+def test_record_keeps_the_first_showing(log):
+    away_spread = _cand('spread', edge=-4.0, line=-7.5)        # model likes the away team
+    assert picklog.record([away_spread, _cand('ml', side='away', price=250)]) == 2
+    assert picklog.record([_cand('spread', edge=-6.0, line=-8.5)], 'alert') == 0   # same pick
+    rows = picklog.load()
+    assert rows[0]['team_id'] == 'A' and rows[0]['line'] == '7.5' and rows[0]['edge'] == '4.0'
+    assert rows[0]['bet'] == 'Team +7.5' and rows[0]['source'] == 'picks'
+    assert rows[1]['market'] == 'ml' and rows[1]['line'] == '' and rows[1]['price'] == '+250'
+
+
+def test_grade_spread_and_moneyline(log, monkeypatch):
+    picklog.record([_cand('spread', edge=-4.0, line=-7.5),      # A +7.5
+                    _cand('ml', side='away', price=250, stake=None)])
+    board = [{'id': '1', 'status': {'type': {'completed': True, 'name': 'STATUS_FINAL'}},
+              'competitions': [{'competitors': [{'team': {'id': 'H'}, 'score': '70'},
+                                                {'team': {'id': 'A'}, 'score': '65'}]}]}]
+    monkeypatch.setattr(picklog.espn, 'scoreboard', lambda d: board)
+    monkeypatch.setattr(picklog.lines, 'historical', lambda gid: {
+        'spread_close': 9.0, 'ml_home': -400.0, 'ml_away': 320.0})
+    assert picklog.grade(today=DAY) == 2
+    sp, ml = picklog.load()
+    assert sp['status'] == 'won' and sp['close'] == '9' and sp['clv'] == '-1.5'
+    assert float(sp['profit']) == pytest.approx(10 / 1.1, abs=0.01)
+    assert ml['status'] == 'lost' and ml['units'] == '-1.000' and ml['profit'] == ''
+    assert float(ml['clv']) < 0                 # +250 was worse than the +320 close
+    s = picklog.summarize(picklog.load())
+    assert (s['w'], s['l'], s['open']) == (1, 1, 0) and s['staked'] == 10.0
+    assert s['units'] == pytest.approx(100 / 110 - 1, abs=0.01)
+
+
+def test_postponed_games_are_void(log, monkeypatch):
+    picklog.record([_cand('spread')])
+    board = [{'id': '1', 'status': {'type': {'completed': False, 'name': 'STATUS_POSTPONED'}},
+              'competitions': [{'competitors': []}]}]
+    monkeypatch.setattr(picklog.espn, 'scoreboard', lambda d: board)
+    picklog.grade(today=DAY)
+    assert picklog.load()[0]['status'] == 'void'

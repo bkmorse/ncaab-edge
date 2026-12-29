@@ -69,7 +69,7 @@ biggest against **opening** lines, so bet early.
 | Morning of the game | `ncaab picks` and check injury news | Override the absence guesses with `--out`/`--back` |
 | After you bet | `ncaab bet "TEAM +3.5" --price -110 --book BetOnline --stake 1` | Records the model's view at bet time |
 | Next day | `ncaab bets` | Settles results and shows whether you beat the closing line |
-| Every few weeks | `ncaab record` or `ncaab dashboard` | How your bets and the model's live predictions are doing, compared with the backtest |
+| Every few weeks | `ncaab picklog`, `ncaab record` or `ncaab dashboard` | How your bets and the model's live predictions are doing, compared with the backtest |
 
 If a pick depends on a player whose status is unknown, wait for news or skip it.
 
@@ -149,6 +149,22 @@ its edge is, capped at 3% of the bankroll. Full Kelly maximizes long-run growth
 only if the edge estimates are exactly right; a quarter of it gives up a
 little growth for much smaller swings, and leaves room for the estimates being
 optimistic. The bankroll updates itself as bets settle.
+
+### Recommendations log
+
+```
+ncaab picklog                     # how the recommended bets did (grades finished games first)
+ncaab picklog --since 2027-01-01 -n 30
+```
+
+Every bet the tool recommends is saved to `picks_log.csv`: the picks `ncaab
+picks` shows, the evening alert's, and the line watcher's. It's separate from
+your own bet log and from the prediction log. Each pick is logged once, the
+first time it's shown, at that price and book. After the game, `picklog`
+shows the record and units at 1 per pick, the profit following the suggested
+stakes, closing line value, and the win rate the tool claimed next to the
+real one. It also breaks results down by market, by where the pick came from
+and by estimated EV, and lists the latest picks.
 
 ### Prediction log
 
@@ -395,6 +411,7 @@ stats and Torvik already capture most of it.
 | `ncaab` | Launcher for running without installing |
 | `bets.csv` | **Your bet log.** Not in git and not backed up, so copy it somewhere safe now and then |
 | `predictions.csv` | The prediction log, graded by `ncaab record`. Personal; not in git |
+| `picks_log.csv` | Every recommended bet, graded by `ncaab picklog`. Personal; not in git |
 | `settings.json` | Bankroll and sizing settings. Not in git |
 | `alerts/` | Alert reports, the watcher's log (`watch.txt`) and the jobs' log. Not in git |
 | `dashboard.html` | The page `ncaab dashboard` writes. Personal; not in git |
@@ -416,6 +433,7 @@ stats and Torvik already capture most of it.
 | `market.py` | Lines, prices, odds math, edges, expected value and Kelly stakes |
 | `lines.py` | Historical lines for training: DraftKings, ESPN's core odds API or consensus, by season |
 | `tracking.py` | The prediction log: recording, grading, results |
+| `picklog.py` | The recommendations log: every pick shown, graded after the game |
 | `settings.py` | Bankroll and sizing |
 | `alert.py` | The evening alert, the new-line watcher and their launchd jobs |
 | `dashboard.py`, `dashboard.html` | `ncaab dashboard`: collects the data; the page template and charts |

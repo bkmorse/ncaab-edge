@@ -1,0 +1,177 @@
+"""Recommendation log: every bet `picks` recommended, graded after the game.
+
+Separate from your own bet log (bets.csv) and from the prediction log
+(predictions.csv, every game). This holds only what the tool actually told
+you to bet, at the price and book it named, so you can see how its advice
+did. Stored in picks_log.csv in the ncaab-edge home folder.
+
+A pick is logged the first time it's shown (by `picks`, the evening alert or
+the line watcher): one row per game, market and side, at that first price,
+since betting early is the plan. Grading uses ESPN's final score; closing line
+value (CLV) compares the recommended number with the DraftKings close:
+  spread: points better than the closing spread (positive = beat the close)
+  ml:     percentage points of win probability better than the close
+"""
+import csv
+import math
+from datetime import date, datetime
+
+from . import espn, lines, model
+from .paths import PICKS_LOG_FILE
+
+FIELDS = ['id', 'shown_at', 'source', 'rank', 'game_id', 'game_date', 'market',
+          'team_id', 'opp_id', 'team_home', 'neutral', 'bet', 'line', 'price', 'book',
+          'edge', 'prob', 'ev', 'stake_pct', 'stake', 'flags',
+          'status', 'team_pts', 'opp_pts', 'units', 'profit', 'close', 'clv', 'graded_at']
+SOURCES = {'picks': '`ncaab picks`', 'alert': 'evening alert', 'watch': 'line watcher'}
+
+
+def load():
+    if not PICKS_LOG_FILE.exists():
+        return []
+    with open(PICKS_LOG_FILE) as f:
+        return list(csv.DictReader(f))
+
+
+def save(rows):
+    PICKS_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PICKS_LOG_FILE.with_suffix('.tmp')
+    with open(tmp, 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: r.get(k, '') for k in FIELDS})
+    tmp.replace(PICKS_LOG_FILE)
+
+
+def _key(r):
+    return r['game_id'], r['market'], r['team_id']
+
+
+def row_for(c, source, rank):
+    """A log row from one slate.candidates() pick."""
+    g = c['g']
+    if c['market'] == 'spread':
+        b = g['spread']
+        home = b['edge'] >= 0
+        line = b['line'] if home else -b['line']      # from the bet team's side
+        edge = abs(b['edge'])
+    else:
+        home = g['ml']['side'] == 'home'
+        line, edge = '', ''
+    team, opp = (g['hid'], g['aid']) if home else (g['aid'], g['hid'])
+    return {'shown_at': datetime.now().isoformat(timespec='minutes'), 'source': source,
+            'rank': rank, 'game_id': g['event']['id'], 'game_date': g['day'].isoformat(),
+            'market': c['market'], 'team_id': team, 'opp_id': opp, 'team_home': int(home),
+            'neutral': int(bool(g['neutral'])), 'bet': c['label'].split(' (')[0],
+            'line': '%g' % line if line != '' else '', 'price': '%+d' % c['price'],
+            'book': c['book'], 'edge': '%.1f' % edge if edge != '' else '',
+            'prob': '%.4f' % c['prob'], 'ev': '%.4f' % c['ev'],
+            'stake_pct': '%.4f' % c['stake_pct'],
+            'stake': '%.2f' % c['stake'] if c['stake'] is not None else '',
+            'flags': ' | '.join(c['flags']), 'status': 'open'}
+
+
+def record(picks, source='picks'):
+    """Log picks not logged before (first showing wins). Returns how many."""
+    if not picks:
+        return 0
+    rows = load()
+    seen = {_key(r) for r in rows}
+    next_id = max([int(r['id']) for r in rows] or [0]) + 1
+    n = 0
+    for rank, c in enumerate(picks, 1):
+        r = row_for(c, source, rank)
+        if _key(r) in seen:
+            continue
+        r['id'] = str(next_id)
+        next_id += 1
+        rows.append(r)
+        seen.add(_key(r))
+        n += 1
+    if n:
+        save(rows)
+    return n
+
+
+def _profit(price):
+    price = float(price)
+    return 100.0 / -price if price < 0 else price / 100.0
+
+
+def grade(today=None):
+    """Settle open picks whose games are final. Returns how many."""
+    today = today or date.today()
+    rows = load()
+    boards, n = {}, 0
+    for r in rows:
+        if r['status'] != 'open':
+            continue
+        day = date.fromisoformat(r['game_date'])
+        if day > today:
+            continue
+        if day not in boards:
+            boards[day] = {e['id']: e for e in espn.scoreboard(day)}
+        ev = boards[day].get(r['game_id'])
+        if not ev:
+            continue
+        state = ev['status']['type']
+        if state.get('name') in ('STATUS_POSTPONED', 'STATUS_CANCELED'):
+            r.update(status='void', units='0', profit='0', graded_at=_now())
+            n += 1
+            continue
+        if not state.get('completed'):
+            continue
+        pts = {c['team']['id']: int(c['score']) for c in ev['competitions'][0]['competitors']}
+        tp, op = pts[r['team_id']], pts[r['opp_id']]
+        home = r['team_home'] == '1'
+        close = lines.historical(r['game_id'])
+        if r['market'] == 'spread':
+            margin = tp - op + float(r['line'])
+            status = 'won' if margin > 0 else 'lost' if margin < 0 else 'push'
+            if math.isfinite(close['spread_close']):
+                cl = -close['spread_close'] if home else close['spread_close']
+                r['close'] = '%g' % cl
+                r['clv'] = '%+.1f' % (float(r['line']) - cl)
+        else:
+            status = 'won' if tp > op else 'lost'
+            mine, theirs = (close['ml_home'], close['ml_away']) if home else \
+                (close['ml_away'], close['ml_home'])
+            if math.isfinite(mine) and math.isfinite(theirs):
+                p_close = float(model.no_vig(mine, theirs))
+                p_mine = float(model.implied(float(r['price'])))
+                r['close'] = '%+d' % mine
+                r['clv'] = '%+.1f' % (100 * (p_close - p_mine))
+        units = {'won': _profit(r['price']), 'lost': -1.0, 'push': 0.0}[status]
+        r.update(status=status, team_pts=tp, opp_pts=op, units='%.3f' % units,
+                 graded_at=_now())
+        if r['stake']:
+            r['profit'] = '%.2f' % (units * float(r['stake']))
+        n += 1
+    if n:
+        save(rows)
+    return n
+
+
+def _now():
+    return datetime.now().isoformat(timespec='minutes')
+
+
+def summarize(rows):
+    """{'w','l','p','n','win','units','roi','profit','staked','clv','beat','n_clv','open'}."""
+    done = [r for r in rows if r['status'] in ('won', 'lost', 'push')]
+    w = sum(r['status'] == 'won' for r in done)
+    lost = sum(r['status'] == 'lost' for r in done)
+    units = sum(float(r['units']) for r in done)
+    staked_rows = [r for r in done if r.get('stake')]
+    clvs = [float(r['clv']) for r in done if r.get('clv')]
+    return {'w': w, 'l': lost, 'p': len(done) - w - lost, 'n': w + lost,
+            'win': w / (w + lost) if w + lost else None, 'units': units,
+            'roi': units / len(done) if done else None,
+            'profit': sum(float(r['profit'] or 0) for r in staked_rows),
+            'staked': sum(float(r['stake']) for r in staked_rows),
+            'clv': sum(clvs) / len(clvs) if clvs else None,
+            'beat': sum(c > 0 for c in clvs), 'n_clv': len(clvs),
+            'open': sum(r['status'] == 'open' for r in rows),
+            'exp_win': (sum(float(r['prob']) for r in done if r['status'] != 'push') /
+                        (w + lost)) if w + lost else None}

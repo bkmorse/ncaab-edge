@@ -4,6 +4,7 @@
     ncaab picks [-n 5] [--date D]    best bets: spreads and moneylines
     ncaab daily [--date D]           every game on a date
     ncaab matchup HOME AWAY          one game in detail
+    ncaab picklog                    how the recommended bets did
     ncaab record                     how logged predictions did
     ncaab bankroll [AMOUNT]          bet sizing
     ncaab alert [--install]          nightly pick notifications
@@ -23,7 +24,7 @@ from datetime import date, timedelta
 from . import alert, dashboard, odds
 from .cmd_bets import cmd_bet, cmd_bets, cmd_parlay
 from .cmd_matchup import cmd_matchup
-from .cmd_predict import (cmd_bankroll, cmd_daily, cmd_lineup, cmd_picks,
+from .cmd_predict import (cmd_bankroll, cmd_daily, cmd_lineup, cmd_picklog, cmd_picks,
                           cmd_rankings, cmd_record, cmd_teams, cmd_tournament)
 from .slate import MIN_ML_EV, MIN_SPREAD_EDGE, MIN_TOTAL_EDGE
 from .market import VALUE_EDGE
@@ -113,6 +114,9 @@ def main(argv=None):
     bs.add_argument('--all', action='store_true', help='Show every bet')
     bs.add_argument('--last', type=int, default=25, help='Show the last N bets (default 25)')
     bs.add_argument('--delete', metavar='ID', help='Delete a bet by id')
+    pl = sub.add_parser('picklog', help='How the recommended bets did (grades finished games).')
+    pl.add_argument('--since', metavar='YYYY-MM-DD', help='Only picks from this date on')
+    pl.add_argument('-n', type=int, default=15, help='How many recent picks to list (default 15)')
     rc = sub.add_parser('record', help='How the logged predictions did (grades finished games).')
     rc.add_argument('--since', metavar='YYYY-MM-DD', help='Only games from this date on')
     bk = sub.add_parser('bankroll', help='Show or set the bankroll used to size bets.')
@@ -162,6 +166,8 @@ def main(argv=None):
         return cmd_alert_setup(args)
     if args.cmd == 'dashboard':
         return dashboard.cmd_dashboard(args)
+    if args.cmd == 'picklog':
+        return cmd_picklog(args)
     if args.cmd == 'alert' and args.watch:
         odds.FORCE_REFRESH = args.refresh_odds
         alert.watch(lambda: Predictor(auto_update=not args.no_update, out=args.out,
