@@ -1,12 +1,14 @@
 """NCAAB predictor command line.
 
     ncaab update                     download new games, retrain
-    ncaab picks [-n 5] [--date D]    best bets: spreads, totals, moneylines
+    ncaab picks [-n 5] [--date D]    best bets: spreads and moneylines
     ncaab daily [--date D]           every game on a date
     ncaab matchup HOME AWAY          one game in detail
     ncaab record                     how logged predictions did
     ncaab bankroll [AMOUNT]          bet sizing
     ncaab alert [--install]          nightly pick notifications
+    ncaab alert --watch [--install]  alert when new lines are posted
+    ncaab dashboard                  charts of your results (local web page)
     ncaab bet / parlay / bets        bet tracker
     ncaab rankings / tournament / lineup / teams
 
@@ -16,9 +18,9 @@ automatic guess of which top players are unavailable.
 Command-line interface (argument parsing and dispatch).
 """
 import argparse
+from datetime import date, timedelta
 
-
-from . import alert, odds
+from . import alert, dashboard, odds
 from .cmd_bets import cmd_bet, cmd_bets, cmd_parlay
 from .cmd_predict import (cmd_bankroll, cmd_daily, cmd_lineup, cmd_matchup, cmd_picks,
                           cmd_rankings, cmd_record, cmd_teams, cmd_tournament)
@@ -64,7 +66,8 @@ def main(argv=None):
     pk.add_argument('-n', type=int, default=5, help='How many picks (default 5)')
     pk.add_argument('--date', help='YYYY-MM-DD (default: today)')
     pk.add_argument('--market', action='append', choices=['spread', 'total', 'ml'],
-                    help='Only these markets (repeatable; default all three)')
+                    help='Only these markets (repeatable; default spread and ml. '
+                    'Totals showed no edge in backtests)')
     pk.add_argument('--min-edge', type=float, default=MIN_SPREAD_EDGE,
                     help='Minimum spread edge in points (default %g; smaller edges '
                     'showed no reliable profit in backtests)' % MIN_SPREAD_EDGE)
@@ -113,8 +116,15 @@ def main(argv=None):
     al.add_argument('--install', action='store_true',
                     help='Run the alert every evening (macOS launchd)')
     al.add_argument('--time', default='21:00', help='Time for --install, HH:MM (default 21:00)')
+    al.add_argument('--watch', action='store_true',
+                    help='Check for newly posted lines (with --install: every --every '
+                    'minutes; with --uninstall: remove the watcher)')
+    al.add_argument('--every', type=int, default=30,
+                    help='Minutes between watcher runs for --install --watch (default 30)')
     al.add_argument('--uninstall', action='store_true', help='Remove the nightly job')
-    al.add_argument('--status', action='store_true', help='Show whether the job is installed')
+    al.add_argument('--status', action='store_true', help='Show which jobs are installed')
+    db = sub.add_parser('dashboard', help='Build a local web page charting your results.')
+    db.add_argument('--no-open', action='store_true', help='Write it without opening it')
     lu = sub.add_parser('lineup', help='Show a team\'s top players and who is out.')
     lu.add_argument('team')
     s = sub.add_parser('teams', help='List team names/abbreviations.')
@@ -126,8 +136,18 @@ def main(argv=None):
         return
     if args.cmd == 'alert' and (args.install or args.uninstall or args.status):
         return cmd_alert_setup(args)
+    if args.cmd == 'dashboard':
+        return dashboard.cmd_dashboard(args)
+    if args.cmd == 'alert' and args.watch:
+        odds.FORCE_REFRESH = args.refresh_odds
+        alert.watch(lambda: Predictor(auto_update=not args.no_update, out=args.out,
+                                      back=args.back), n=args.n)
+        return
     if args.cmd == 'picks':
-        args.market = tuple(args.market or ('spread', 'total', 'ml'))
+        args.market = tuple(args.market or ('spread', 'ml'))
+        if 'total' in args.market:
+            print('Note: totals showed no edge against closing totals in six seasons of '
+                  'backtests; treat total picks with suspicion.\n')
     odds.FORCE_REFRESH = args.refresh_odds
     pred = Predictor(auto_update=not args.no_update, out=args.out, back=args.back)
     {'picks': cmd_picks, 'bet': cmd_bet, 'parlay': cmd_parlay, 'bets': cmd_bets,
@@ -138,14 +158,31 @@ def main(argv=None):
 
 
 def cmd_alert(args, pred):
-    from datetime import date
     alert.run(pred, date.fromisoformat(args.date) if args.date else None, args.n,
               args.always_notify)
 
 
 def cmd_alert_setup(args):
+    if args.uninstall and args.watch:
+        print('Line watcher removed.' if alert.uninstall(watcher=True)
+              else 'No line watcher was installed.')
+        return
     if args.uninstall:
         print('Nightly alert removed.' if alert.uninstall() else 'No nightly alert was installed.')
+        return
+    if args.install and args.watch:
+        if not 5 <= args.every <= 240:
+            raise SystemExit('Use --every between 5 and 240 minutes.')
+        # lines already posted were covered by picks / the nightly alert
+        alert.mark_seen(alert.lined_games([date.today(), date.today() + timedelta(days=1)]))
+        path = alert.install_watch(args.every)
+        print('Line watcher installed: checks for new DraftKings lines every %d minutes '
+              '(not between %d am and %d am).' % (args.every, *alert.QUIET_HOURS))
+        print('  It is free unless a new game looks like a pick; then it uses one odds '
+              'refresh (3 credits) for FanDuel/BetOnline prices.')
+        print('  Job file: %s' % path)
+        print('  Log:      %s' % alert.WATCH_LOG)
+        print('  Remove with: ncaab alert --watch --uninstall')
         return
     if args.install:
         try:
@@ -163,3 +200,6 @@ def cmd_alert_setup(args):
     when = alert.installed()
     print('Nightly alert: %s' % ('installed, runs daily at %02d:%02d' % when if when
                                  else 'not installed (ncaab alert --install)'))
+    every = alert.watch_installed()
+    print('Line watcher:  %s' % ('installed, checks every %d minutes' % every if every
+                                 else 'not installed (ncaab alert --watch --install)'))

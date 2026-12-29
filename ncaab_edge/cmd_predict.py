@@ -6,7 +6,7 @@ import numpy as np
 
 from . import espn, features, model, odds, settings, slate, torvik, tracking
 from .market import (SHORT_BOOK, VALUE_EDGE, all_lines, all_moneylines, all_totals, best_line,
-                     best_moneyline, best_total, bet_view, break_even, dk_prices, fmt_line,
+                     best_moneyline, bet_view, break_even, dk_prices, fmt_line,
                      fmt_pct, fmt_price, hist, market_line, parse_line, stake_for)
 
 
@@ -178,17 +178,11 @@ def print_market(pred, hid, aid, spread, hname, aname, total=None, used_tt=False
             mk = odds.markets([day])
             if total is not None:
                 tl = all_totals(event['id'], comp, mk)
-                bt = best_total(pred.totals_bundle(used_tt), total, tl)
                 if tl:
-                    print('Totals: %s' % ', '.join('%s %g' % (SHORT_BOOK.get(b, b), l)
-                                                   for b, l, _, _ in tl))
-                if bt:
-                    print('%s: %s %g %s at %s (model total %.1f, edge %.1f). Backtest win '
-                          'rate %.1f%% vs %.1f%% needed -> expected %+.1f%% per bet.' % (
-                              'Best total' if bt['ev'] > 0 else 'No total bet (best available)',
-                              bt['side'].capitalize(), bt['line'], fmt_price(bt['price']),
-                              bt['book'], total, bt['edge'], 100 * bt['rate'],
-                              100 * bt['break_even'], 100 * bt['ev']))
+                    # No over/under suggestion: totals showed no edge vs closing totals.
+                    print('Totals: %s (model %.1f; for reference only, totals showed no '
+                          'edge in backtests)' % (', '.join('%s %g' % (SHORT_BOOK.get(b, b), l)
+                                                            for b, l, _, _ in tl), total))
             if win_prob is not None:
                 bm = best_moneyline(pred.ml_calibration(used_tv), win_prob,
                                     all_moneylines(event['id'], comp, mk))
@@ -213,7 +207,7 @@ def cmd_picks(args, pred):
                 include_flagged=args.include_flagged)
 
 
-def pick_list(pred, day, n=5, markets=('spread', 'total', 'ml'), include_flagged=False,
+def pick_list(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=False,
               **thresholds):
     """(picks, skipped-with-warnings, all candidates, sizing, evaluated games)."""
     games = slate.evaluate(pred, day)
@@ -229,7 +223,7 @@ def pick_list(pred, day, n=5, markets=('spread', 'total', 'ml'), include_flagged
 MARKET_NAME = {'spread': 'Spread', 'total': 'Total', 'ml': 'Moneyline'}
 
 
-def print_picks(pred, day, n=5, markets=('spread', 'total', 'ml'), include_flagged=False,
+def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=False,
                 min_spread=slate.MIN_SPREAD_EDGE, min_total=slate.MIN_TOTAL_EDGE,
                 min_ml=slate.MIN_ML_EV):
     picks, skipped, cands, sizing, games = pick_list(

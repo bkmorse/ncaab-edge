@@ -12,6 +12,7 @@ bets.csv
 predictions.csv
 settings.json
 alerts/
+/dashboard.html
 
 .DS_Store
 

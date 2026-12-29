@@ -4,8 +4,9 @@ Predicts NCAA men's Division I basketball games and compares the predictions
 with sportsbook lines for spreads, totals (over/under) and moneylines. It
 combines a model built from ESPN box scores with Bart Torvik's T-Rank
 predictions, adjusts for missing players, shows DraftKings, FanDuel and
-BetOnline lines, recommends bets and sizes them, alerts you when lines post,
-and tracks both your bets and every prediction it makes.
+BetOnline lines, recommends bets and sizes them, alerts you when new lines
+post, tracks both your bets and every prediction it makes, and charts the
+results on a local dashboard.
 
 Inspired by [roclark/clarktech-ncaab-predictor](https://github.com/roclark/clarktech-ncaab-predictor).
 
@@ -63,12 +64,12 @@ biggest against **opening** lines, so bet early.
 
 | When | Run | Why |
 |---|---|---|
-| Once | `ncaab bankroll 500` and `ncaab alert --install` | Sizes every pick; checks lines every evening and notifies you |
-| Evening before, when lines post (BetOnline is usually first) | The alert does this, or `ncaab --refresh-odds picks --date YYYY-MM-DD` | Best numbers of the day |
+| Once | `ncaab bankroll 500`, `ncaab alert --install` and `ncaab alert --watch --install` | Sizes every pick; notifies you when new lines look like picks, plus an evening summary |
+| When a "new lines" notification arrives | Check `alerts/watch.txt` (or `ncaab picks --date YYYY-MM-DD`) and bet soon | Opening lines are where the model did best, and they move within hours |
 | Morning of the game | `ncaab picks` and check injury news | Override the absence guesses with `--out`/`--back` |
 | After you bet | `ncaab bet "TEAM +3.5" --price -110 --book BetOnline --stake 1` | Records the model's view at bet time |
 | Next day | `ncaab bets` | Settles results and shows whether you beat the closing line |
-| Every few weeks | `ncaab record` | How the model's live predictions are doing, compared with the backtest |
+| Every few weeks | `ncaab record` or `ncaab dashboard` | How your bets and the model's live predictions are doing, compared with the backtest |
 
 If a pick depends on a player whose status is unknown, wait for news or skip it.
 
@@ -81,9 +82,9 @@ abbreviations, names or slugs, such as `fsu`, `"florida state"` or `PUR`. In
 ### Predictions
 
 ```
-ncaab picks                       # top 5 bets today (spreads, totals, moneylines), sized
+ncaab picks                       # top 5 bets today (spreads and moneylines), sized
 ncaab picks -n 10 --date 2026-12-30 --min-edge 4
-ncaab picks --market spread       # one market only (spread, total or ml; repeatable)
+ncaab picks --market spread       # one market only (spread or ml; repeatable)
 ncaab daily                       # every D1 game today: pick, spread, win %, lines
 ncaab daily --value               # only games where model and line differ by 3+ pts
 ncaab matchup fsu syracuse        # one game in detail: lineups, every book, best bet
@@ -140,20 +141,46 @@ the games and compares the live results with the backtest, including how often
 the logged line beat the closing line. It shows a 95% range for each win rate:
 a few dozen bets can't confirm an edge, a few hundred start to.
 
-### Nightly alert
+### Alerts
 
 ```
-ncaab alert --install             # every evening at 9 pm (macOS); --time 21:30 to change
-ncaab alert                       # run it now (tomorrow's games after 3 pm, else today's)
+ncaab alert --watch --install     # new-line watcher: every 30 min (--every 15 to change)
+ncaab alert --install             # evening summary at 9 pm (macOS); --time 21:30 to change
+ncaab alert --watch               # run one watcher pass now
+ncaab alert                       # run the summary now (tomorrow's games after 3 pm, else today's)
 ncaab alert --status
-ncaab alert --uninstall
+ncaab alert --watch --uninstall   # remove the watcher; --uninstall alone removes the summary
 ```
 
-The alert runs `picks` for the next day, saves the report to
-`alerts/<date>.txt`, logs the predictions and shows a macOS notification when
-something qualifies. It uses launchd, macOS's built-in scheduler, so a run
-missed while the Mac was asleep happens when it wakes. Each run uses one odds
-refresh (3 credits).
+**The watcher** is for betting opening lines, where the model's backtest edge
+was largest (in 2026-27, 3+ point picks won 63% against the opener but 55%
+against the close). Every 30 minutes it checks ESPN's DraftKings lines for
+today and tomorrow, which is free, and looks only at games whose lines
+appeared since the last check. If one of them looks like a pick at
+DraftKings, it spends one odds refresh (3 credits) to get FanDuel and
+BetOnline prices, then notifies you and writes the picks, with ready-to-run
+`ncaab bet` commands, to `alerts/watch.txt`. Each game is alerted once, and it
+stays quiet from 1 am to 8 am.
+
+**The evening summary** runs `picks` for the next day, saves the report to
+`alerts/<date>.txt`, logs the predictions and notifies you when something
+qualifies. Each run uses one odds refresh.
+
+Both use launchd, macOS's built-in scheduler, so a run missed while the Mac
+was asleep happens when it wakes.
+
+### Dashboard
+
+```
+ncaab dashboard                   # writes dashboard.html and opens it in your browser
+```
+
+One page with your bankroll, record and profit over time, the model's live
+record (qualifying picks from the prediction log, in units), the closing line
+value of each spread pick, and the live win rate by edge size next to the
+backtest's. It settles bets and grades predictions first. The page is a local
+file built from `bets.csv` and `predictions.csv`; nothing is uploaded. Run it
+again to refresh.
 
 ### Bet tracker
 
@@ -254,8 +281,10 @@ close, so their numbers may flatter the model.
 **Totals: no edge.** Against closing totals the model's side won 50-51% at
 every edge size, and it misses by 13.1 points on average versus 12.9 for the
 closing total. Against opening totals, 4-6 point edges won 56.8% (1,779), but
-that didn't hold for bigger edges. `picks` effectively never recommends
-totals; `matchup` still shows the predicted total.
+that didn't hold for bigger edges. So `picks`, the alerts and `matchup` don't
+suggest over/under bets. `matchup` shows the predicted total for reference,
+the prediction log keeps grading totals in case that changes, and
+`picks --market total` still lists them, with a warning.
 
 **Moneylines: a small edge.** With the blend above, bets with an estimated
 3-6% expected return made +5.0% per bet (1,040 bets), 6-10% made +2.8%
@@ -294,7 +323,8 @@ weighting recent games more, and using last season's rating as a prior.
 | `bets.csv` | **Your bet log.** Not in git and not backed up, so copy it somewhere safe now and then |
 | `predictions.csv` | The prediction log, graded by `ncaab record`. Personal; not in git |
 | `settings.json` | Bankroll and sizing settings. Not in git |
-| `alerts/` | Nightly alert reports and the job's log. Not in git |
+| `alerts/` | Alert reports, the watcher's log (`watch.txt`) and the jobs' log. Not in git |
+| `dashboard.html` | The page `ncaab dashboard` writes. Personal; not in git |
 | `data/` | Downloaded game logs, trained model, team profiles, odds log, API key. Safe to delete and rebuild with `ncaab update` (except `odds_api_key`) |
 | `cache/` | Raw API responses. Safe to delete (the next run re-downloads them) |
 | `example-bracket.csv` | Example 64-team bracket for `tournament` (a fictional field built from the power rankings) |
@@ -303,7 +333,7 @@ weighting recent games more, and using last season's rating as a prior.
 
 | Module | What it does |
 |---|---|
-| `cli.py` | Command-line options; dispatches to the command modules |
+| `cli.py` | Command-line options, `alert` setup; dispatches to the command modules |
 | `cmd_predict.py` | `daily`, `matchup`, `picks`, `record`, `bankroll`, `rankings`, `tournament`, `lineup`, `teams` |
 | `cmd_bets.py` | `bet`, `parlay`, `bets` |
 | `predictor.py` | Training (`update`), the `Predictor` class, team-name lookup |
@@ -312,7 +342,8 @@ weighting recent games more, and using last season's rating as a prior.
 | `lines.py` | Historical lines for training: DraftKings, ESPN's core odds API or consensus, by season |
 | `tracking.py` | The prediction log: recording, grading, results |
 | `settings.py` | Bankroll and sizing |
-| `alert.py` | The nightly alert and its launchd job |
+| `alert.py` | The evening alert, the new-line watcher and their launchd jobs |
+| `dashboard.py`, `dashboard.html` | `ncaab dashboard`: collects the data; the page template and charts |
 | `features.py` | Season-to-date team profiles and opponent-adjusted ratings |
 | `availability.py` | Player absences from box scores |
 | `model.py` | Model selection, training and the betting-line backtest |

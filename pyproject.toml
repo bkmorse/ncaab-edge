@@ -32,6 +32,9 @@ Homepage = "https://github.com/bkmorse/ncaab-edge"
 [tool.setuptools]
 packages = ["ncaab_edge"]
 
+[tool.setuptools.package-data]
+ncaab_edge = ["dashboard.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

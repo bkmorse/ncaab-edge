@@ -38,18 +38,19 @@ def upcoming_games(pred, day):
     return rows
 
 
-def evaluate(pred, day, log=True):
+def evaluate(pred, day, log=True, fetch_odds=True):
     """One dict per upcoming game with the model's view of every market.
 
     Keys: event, comp, hid, aid, hname, aname, neutral, game, margin,
     win_prob, healthy_margin, torvik, torvik_total, used_tv, total, used_tt,
     spread (best spread bet dict or None), total_pick, ml.
-    With ``log`` the predictions are saved to the prediction log.
+    With ``log`` the predictions are saved to the prediction log. Without
+    ``fetch_odds`` only DraftKings (free, via ESPN) is used: no API credits.
     """
     rows = upcoming_games(pred, day)
     if not rows:
         return []
-    mk = odds.markets([day]) if day >= date.today() else {'spreads': {}, 'totals': {}, 'h2h': {}}
+    mk = odds.markets([day]) if fetch_odds and day >= date.today() else {'spreads': {}, 'totals': {}, 'h2h': {}}
     events = [r[0] for r in rows]
     tv_map = torvik.upcoming(day, events, pred.teams)
     tt_map = torvik.upcoming.totals
@@ -139,7 +140,12 @@ def qualifies(g, market, min_spread=MIN_SPREAD_EDGE, min_total=MIN_TOTAL_EDGE,
                 b['hist_n'] >= MIN_ML_HISTORY)
 
 
-def candidates(pred, games, sizing, markets=('spread', 'total', 'ml'),
+# Totals are left out by default: six seasons of backtests found no edge
+# against closing totals (see README). `picks --market total` still shows them.
+DEFAULT_MARKETS = ('spread', 'ml')
+
+
+def candidates(pred, games, sizing, markets=DEFAULT_MARKETS,
                min_spread=MIN_SPREAD_EDGE, min_total=MIN_TOTAL_EDGE, min_ml=MIN_ML_EV):
     """Bets worth considering, each a dict with market, label, price, book,
     ev, prob, stake, flags, major and a `bet` command to log it.

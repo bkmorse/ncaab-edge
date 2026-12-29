@@ -56,11 +56,12 @@ def d1_teams():
     return {t['id']: t for t in teams}
 
 
-def scoreboard(day):
-    """All D1 games on a date. Past dates are cached forever."""
+def scoreboard(day, ttl=SHORT_TTL):
+    """All D1 games on a date. Past dates are cached forever; others for
+    ``ttl`` seconds."""
     url = '%s/scoreboard?dates=%s&groups=%d&limit=500' % (
         BASE, day.strftime('%Y%m%d'), D1_GROUP)
-    ttl = None if day < date.today() else SHORT_TTL
+    ttl = None if day < date.today() else ttl
     data = get(url, ttl=ttl)
     return data.get('events', []) if data else []
 
