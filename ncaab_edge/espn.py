@@ -9,13 +9,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from hashlib import sha1
-from pathlib import Path
 
 import requests
 
 BASE = 'https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball'
 D1_GROUP = 50
-CACHE_DIR = Path(__file__).resolve().parent.parent / 'cache'
+from .paths import CACHE_DIR
 SHORT_TTL = 60 * 30  # 30 minutes for data that can still change
 
 _session = requests.Session()

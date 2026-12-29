@@ -1,12 +1,11 @@
 """Builds a game log (one row per finished D1-vs-D1 game) from ESPN."""
 from datetime import date, timedelta
-from pathlib import Path
 
 import pandas as pd
 
 from . import espn
 
-DATA_DIR = Path(__file__).resolve().parent.parent / 'data'
+from .paths import DATA_DIR
 BOX_FIELDS = {
     'fieldGoalsMade-fieldGoalsAttempted': ('fgm', 'fga'),
     'threePointFieldGoalsMade-threePointFieldGoalsAttempted': ('tpm', 'tpa'),

@@ -1,3 +1,5 @@
 #!/bin/sh
-# Run from anywhere: ./ncaab picks, ./ncaab matchup fsu syracuse, ...
-cd "$(dirname "$0")" && exec .venv/bin/python -m ncaab_edge "$@"
+# Run without installing: ./ncaab picks, ./ncaab matchup fsu syracuse, ...
+# (After `pip install -e .` the `ncaab` command does the same from any folder.)
+here="$(cd "$(dirname "$0")" && pwd -P)"
+exec "$here/.venv/bin/python" -m ncaab_edge "$@"

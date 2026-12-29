@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from . import espn
-from .data import DATA_DIR
+from .paths import DATA_DIR
 
 API = 'https://api.the-odds-api.com/v4'
 KEY_FILE = DATA_DIR / 'odds_api_key'

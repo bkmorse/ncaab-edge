@@ -1,0 +1,61 @@
+import json
+from datetime import date
+
+import pytest
+
+from ncaab_edge import espn, odds
+
+
+def espn_event(eid, home, away):
+    return {'id': eid, 'competitions': [{'competitors': [
+        {'homeAway': 'home', 'team': {'displayName': home}},
+        {'homeAway': 'away', 'team': {'displayName': away}}]}]}
+
+
+def test_match_events_handles_abbreviated_names_and_swaps():
+    day = date(2026, 12, 29)
+    espn_events = {day: [espn_event('e1', 'Florida State Seminoles', 'Syracuse Orange'),
+                         espn_event('e2', 'Saint Louis Billikens', 'Dayton Flyers')]}
+    api = [{'id': 'a1', 'commence_time': '2026-12-29T23:00:00Z',
+            'home_team': 'Florida St Seminoles', 'away_team': 'Syracuse Orange'},
+           {'id': 'a2', 'commence_time': '2026-12-30T00:00:00Z',     # 7pm ET on the 29th
+            'home_team': 'Dayton Flyers', 'away_team': 'Saint Louis Billikens'}]  # swapped
+    m = odds._match_events(api, espn_events)
+    assert m['a1'] == ('e1', False)
+    assert m['a2'] == ('e2', True)
+
+
+@pytest.fixture
+def quota_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(odds, 'QUOTA_FILE', tmp_path / 'quota.json')
+    return tmp_path / 'quota.json'
+
+
+def test_daily_allowance_spreads_credits_over_30_days(quota_file):
+    quota_file.write_text(json.dumps({'remaining': 300, 'day': '2000-01-01'}))
+    q = odds._quota()
+    assert q['allowance'] == 10 and q['used_today'] == 0
+    quota_file.write_text(json.dumps({'remaining': 5, 'day': '2000-01-01'}))
+    assert odds._quota()['allowance'] == 1          # always at least one refresh a day
+
+
+def test_budget_used_up_serves_cached_odds_without_network(quota_file, monkeypatch):
+    params = {'apiKey': 'k', 'markets': 'spreads'}
+    url = '%s/%s' % (odds.API, 'sports/x/odds')
+    cache = espn._cache_path(url + '?markets=spreads')
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps([{'cached': True}]))
+    import os, time
+    old = time.time() - 7200                        # 2 hours old: past the 1-hour reuse window
+    os.utime(cache, (old, old))
+    quota_file.write_text(json.dumps({'remaining': 400, 'day': date.today().isoformat(),
+                                      'used_today': 13, 'allowance': 13}))
+    data, note = odds._call('sports/x/odds', params, ttl=odds.CACHE_TTL, paid=True)
+    assert data == [{'cached': True}]
+    assert 'daily budget used' in note              # and no network call was made
+
+
+def test_no_key_means_no_odds(monkeypatch):
+    monkeypatch.delenv('ODDS_API_KEY', raising=False)
+    monkeypatch.setattr(odds, 'KEY_FILE', odds.DATA_DIR / 'definitely-missing-key')
+    assert odds.lines([date.today()]) == {}

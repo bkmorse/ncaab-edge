@@ -1,6 +1,6 @@
 """Bet log: record bets, settle them from ESPN final scores, track results.
 
-Stored in bets.csv at the project root (gitignored, outside data/). Lines are from the bet team's point of view
+Stored in bets.csv in the ncaab-edge home folder (see paths.py), outside data/. Lines are from the bet team's point of view
 ("SYR -2.5" = Syracuse giving 2.5). Closing line value (CLV) compares your
 number to DraftKings' closing line (via ESPN) for the same team:
 positive = you got a better number than the close.
@@ -10,9 +10,8 @@ import json
 from datetime import date, datetime
 
 from . import espn
-from .data import DATA_DIR
+from .paths import BETS_FILE, DATA_DIR
 
-BETS_FILE = DATA_DIR.parent / 'bets.csv'  # outside data/ so a data reset keeps it
 FIELDS = ['id', 'placed_at', 'game_id', 'game_date', 'team_id', 'opp_id',
           'team_home', 'neutral', 'line', 'price', 'stake', 'book', 'model_margin', 'edge',
           'model', 'status', 'team_pts', 'opp_pts', 'profit', 'close_line', 'clv',

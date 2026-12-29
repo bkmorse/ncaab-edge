@@ -1,5 +1,4 @@
 """Train and evaluate the spread model; save it with its error estimate."""
-from pathlib import Path
 
 import joblib
 import numpy as np
@@ -9,7 +8,7 @@ from sklearn.linear_model import RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-MODEL_PATH = Path(__file__).resolve().parent.parent / 'data' / 'model.joblib'
+from .paths import MODEL_PATH
 
 
 def candidates():

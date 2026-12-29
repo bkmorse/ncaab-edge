@@ -11,3 +11,10 @@ cache/
 bets.csv
 
 .DS_Store
+
+# Build, test and lint output
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
