@@ -1,5 +1,6 @@
 """Prediction commands: daily, matchup, picks, rankings, tournament, lineup, teams."""
 import sys
+import textwrap
 from datetime import date, timedelta
 
 import numpy as np
@@ -104,9 +105,9 @@ def cmd_picks(args, pred):
 
 
 def pick_list(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=False,
-              **thresholds):
+              quiet=False, **thresholds):
     """(picks, skipped-with-warnings, all candidates, sizing, evaluated games)."""
-    games = slate.evaluate(pred, day)
+    games = slate.evaluate(pred, day, quiet=quiet)
     sizing = settings.status()
     cands = slate.candidates(pred, games, sizing, markets, **thresholds)
     picks = [c for c in cands if not c['major']][:n]
@@ -122,48 +123,140 @@ MARKET_NAME = {'spread': 'Spread', 'total': 'Total', 'ml': 'Moneyline'}
 def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=False,
                 min_spread=slate.MIN_SPREAD_EDGE, min_total=slate.MIN_TOTAL_EDGE,
                 min_ml=slate.MIN_ML_EV, source='picks'):
+    """The picks screen: a summary table, then why each pick, what was left
+    out and the commands to log them. Returns the picks."""
+    from .cmd_matchup import bold, dim, heading
     picks, skipped, cands, sizing, games = pick_list(
         pred, day, n, markets, include_flagged, min_spread=min_spread,
-        min_total=min_total, min_ml=min_ml)
+        min_total=min_total, min_ml=min_ml, quiet=True)
     picklog.record(picks, source)   # the recommendations log (`ncaab picklog`)
     if not games:
         print('No upcoming D1 games with data on %s.' % day)
         return picks
-    print('Top %d bets for %s (ranked by backtested expected value; %d bets qualify)\n'
-          % (n, day, len(cands)))
+    print(bold('TOP %d BETS · %s' % (n, day.strftime('%a %b %-d'))) +
+          '   %d bet%s qualify' % (len(cands), '' if len(cands) == 1 else 's'))
     if not picks:
-        print('Nothing qualifies. Lines may not be posted yet, or no edge is big enough.')
-    for k, c in enumerate(picks, 1):
-        print('%d. [%s] %s %s @ %s   (%s)' % (k, MARKET_NAME[c['market']], c['label'],
-                                             fmt_price(c['price']), c['book'],
-                                             c['g']['game']))
-        print('   %s | EV %+.1f%% per bet' % (c['why'], 100 * c['ev']))
-        for f in c['flags']:
-            print('   - %s' % f)
-        stake = c['stake']
-        if stake is not None:
-            print('   Stake: %s (%.1f%% of your %s bankroll)' % (
-                _money(stake), 100 * c['stake_pct'], _money(sizing['bankroll'])))
-        else:
-            print('   Stake: %.1f%% of your bankroll (set it with `ncaab bankroll AMOUNT`)'
-                  % (100 * c['stake_pct']))
-        print('   log: ncaab bet "%s" --price %s --book %s --stake %s\n' % (
-            c['bet'], fmt_price(c['price']), c['book'].replace('.ag', ''),
-            ('%g' % stake) if stake is not None else '1'))
+        print('\nNothing qualifies. Lines may not be posted yet, or no edge is big enough.')
+    else:
+        _pick_table(picks, sizing, bold, dim)
+        heading('Why')
+        for k, c in enumerate(picks, 1):
+            g = c['g']
+            print('  %s  %s' % (bold('%d' % k), bold(c['label'].split(' (')[0])) +
+                  dim('  ·  %s%s' % (_versus(c), '  ·  ' + _tip(g) if _tip(g) else '')))
+            for line in _reasons(c):
+                print('     ' + line)
     if skipped:
-        print('Left out (positive EV but a warning sign; --include-flagged to allow):')
+        heading('Left out')
+        print(dim('  Positive EV, but with a warning sign. Use --include-flagged to allow.'))
+        w = max(len(c['label'].split(' (')[0]) for c in skipped[:5])
         for c in skipped[:5]:
-            print('  - %s %s @ %s (EV %+.1f%%): %s' % (
-                c['label'], fmt_price(c['price']), c['book'], 100 * c['ev'],
-                '; '.join(f for f in c['flags'] if 'AGAINST' in f or 'depends' in f)))
-        print()
-    print('Est. = backtest win rate for this edge vs closing lines (conservative; earlier '
-          'lines did better). Moneyline chances blend the model with the market, as '
-          'fitted in the backtest. Expect about 4 in 10 to lose.')
-    print('Stakes: %g x Kelly, capped at %.0f%% of bankroll per bet.'
-          % (sizing['kelly'], 100 * sizing['max_pct']))
+            why = '; '.join(_short_flag(f) for f in c['flags']
+                            if 'AGAINST' in f or 'depends' in f)
+            print('  %-*s  %5s  %-11s EV %+5.1f%%   %s' % (
+                w, c['label'].split(' (')[0], fmt_price(c['price']), _book(c['book']),
+                100 * c['ev'], why))
+    if picks:
+        heading('To log a bet')
+        for c in picks:
+            print('  ncaab bet "%s" --price %s --book %s --stake %s' % (
+                c['bet'], fmt_price(c['price']), c['book'].replace('.ag', ''),
+                ('%g' % c['stake']) if c['stake'] is not None else '1'))
+    print()
+    notes = []
+    if odds.last_note:
+        notes.append('FanDuel/BetOnline %s.' % odds.last_note)
+    notes += ['Win = estimated chance the bet wins; Need = break-even at that price. Spread '
+              'chances are backtest cover rates for that edge against closing lines; '
+              'moneyline chances blend the model with the market. Even good picks lose '
+              'about 4 in 10.',
+              'Stakes: %g x Kelly, capped at %.0f%% of bankroll per bet.'
+              % (sizing['kelly'], 100 * sizing['max_pct'])]
+    for t in notes:
+        print(dim(textwrap.fill(t, 96)))
     return picks
 
+
+def _book(name):
+    return {'BetOnline.ag': 'BetOnline'}.get(name, name)
+
+
+def _tip(g):
+    from .cmd_matchup import tip_time
+    t = tip_time(g['event'])
+    return t.split(', ', 1)[-1] if t else ''
+
+
+def _versus(c):
+    g = c['g']
+    home = c['team'] == g['hname']
+    opp = g['aname'] if home else g['hname']
+    return '%s %s' % ('vs' if home or g['neutral'] else 'at', opp)
+
+
+def _pick_table(picks, sizing, bold, dim):
+    w = max(12, max(len(c['label'].split(' (')[0]) for c in picks))
+    head = '   %-*s  %-17s  %5s  %-10s %6s  %6s  %6s  %8s' % (
+        w, 'Bet', 'Game', 'Price', 'Book', 'Win', 'Need', 'EV', 'Stake')
+    print('\n' + dim(head))
+    total = 0.0
+    for k, c in enumerate(picks, 1):
+        stake = c['stake']
+        if stake is not None:
+            total += stake
+            st = _money(stake)
+        else:
+            st = '%.1f%%' % (100 * c['stake_pct'])
+        half = c['market'] == 'spread' and any('half stake' in f for f in c['flags'])
+        print('%2d %-*s  %-17s  %5s  %-10s %5.1f%%  %5.1f%%  %+5.1f%%  %7s%s' % (
+            k, w, c['label'].split(' (')[0], _versus(c)[:17], fmt_price(c['price']),
+            _book(c['book']), 100 * c['prob'], 100 * c['break_even'], 100 * c['ev'],
+            st, '*' if half else ' '))
+    if sizing.get('bankroll'):
+        tail = 'Total %s of your %s bankroll' % (_money(total), _money(sizing['bankroll']))
+        print(dim('%*s' % (len(head), tail)))
+        if any('half stake' in f for c in picks for f in c['flags']):
+            print(dim('%*s' % (len(head), '* half stake: big spread')))
+    else:
+        print(dim('   Stakes are %% of bankroll: set yours with `ncaab bankroll AMOUNT`.'))
+
+
+def _short_flag(f):
+    f = f.replace(' since opening', '').replace(' pts AGAINST this side', ' pts against it')
+    f = f.replace(' (good sign)', ' (good sign)')
+    if f.startswith('edge depends on '):    # 'edge depends on X being out (2.6 pts if ...)'
+        f = 'edge only if ' + f[len('edge depends on '):].split(' being out')[0] + ' is out'
+    return f
+
+
+def _reasons(c):
+    """Short lines explaining one pick."""
+    g, out = c['g'], []
+    if c['market'] == 'spread':
+        b = g['spread']
+        fav = g['hname'] if g['margin'] >= 0 else g['aname']
+        tv = [f for f in c['flags'] if f.startswith('Torvik')]
+        out.append('Model: %s by %.1f vs the line of %g  ->  %.1f-pt edge%s' % (
+            fav, abs(g['margin']), abs(b['line']), abs(b['edge']),
+            ('  ·  ' + tv[0]) if tv else ''))
+    elif c['market'] == 'ml':
+        b = g['ml']
+        alone = g['win_prob'] if b['side'] == 'home' else 1 - g['win_prob']
+        out.append('Model alone %.0f%% to win, market %.0f%%  ->  blended %.1f%%' % (
+            100 * alone, 100 * b['market_prob'], 100 * b['prob']))
+    else:
+        out.append(c['why'])
+    for f in c['flags']:
+        if f.startswith('backtest:'):
+            out.append('Backtest' + f[len('backtest'):].replace(
+                'on %d ' % g['ml']['hist_n'], 'on {:,} '.format(g['ml']['hist_n'])))
+        elif f.startswith('Torvik') and c['market'] == 'spread':
+            continue
+        elif f.startswith('big spread'):
+            out.append('Half stake: big spread, where backtests are thinner')
+        else:
+            out.append(_short_flag(f)[0].upper() + _short_flag(f)[1:])
+    return out
 
 def _money(x):
     return '$%s' % ('{:,.0f}'.format(x) if abs(x) >= 20 else '{:,.2f}'.format(x))

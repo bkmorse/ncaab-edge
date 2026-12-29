@@ -38,7 +38,7 @@ def upcoming_games(pred, day):
     return rows
 
 
-def evaluate(pred, day, log=True, fetch_odds=True):
+def evaluate(pred, day, log=True, fetch_odds=True, quiet=False):
     """One dict per upcoming game with the model's view of every market.
 
     Keys: event, comp, hid, aid, hname, aname, neutral, game, margin,
@@ -50,7 +50,7 @@ def evaluate(pred, day, log=True, fetch_odds=True):
     rows = upcoming_games(pred, day)
     if not rows:
         return []
-    mk = odds.markets([day]) if fetch_odds and day >= date.today() else {'spreads': {}, 'totals': {}, 'h2h': {}}
+    mk = odds.markets([day], quiet=quiet) if fetch_odds and day >= date.today() else {'spreads': {}, 'totals': {}, 'h2h': {}}
     events = [r[0] for r in rows]
     tv_map = torvik.upcoming(day, events, pred.teams)
     tt_map = torvik.upcoming.totals
