@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.py[co]
+
+# Downloaded data, trained model and API responses (rebuilt by ./ncaab update)
+data/
+cache/
+
+# Personal: your bet log
+bets.csv
+
+.DS_Store
