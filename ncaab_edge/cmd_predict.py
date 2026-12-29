@@ -35,7 +35,7 @@ def cmd_daily(args, pred):
     tv = [tv_map.get(r[0]['id'], np.nan) for r in rows]
     spreads, probs = pred.predict([r[4] for r in rows], [r[5] for r in rows],
                                   [bool(r[1].get('neutralSite')) for r in rows],
-                                  torvik_margin=tv)
+                                  torvik_margin=tv, day=day)
     used_tv = pred.used_torvik.copy()
     book_odds = odds.lines([day]) if day >= date.today() else {}
     print('Predictions for %s  (model: %s, trained through %s)\n'
@@ -385,9 +385,10 @@ def cmd_matchup(args, pred):
         tv = torvik.upcoming(found[0], [found[1]], pred.teams).get(found[1]['id'], np.nan)
         tt = torvik.upcoming.totals.get(found[1]['id'], np.nan)
         args.neutral = args.neutral or bool(found[1]['competitions'][0].get('neutralSite'))
+    day = found[0] if found else None
     full, _ = pred.predict([hid], [aid], [args.neutral], use_availability=False,
-                           torvik_margin=[tv])
-    spread, prob = pred.predict([hid], [aid], [args.neutral], torvik_margin=[tv])
+                           torvik_margin=[tv], day=day)
+    spread, prob = pred.predict([hid], [aid], [args.neutral], torvik_margin=[tv], day=day)
     spread, prob = spread[0], prob[0]
     used_tv = bool(pred.used_torvik[0])
     pred.cur_ats = pred.ats_bundle(0)

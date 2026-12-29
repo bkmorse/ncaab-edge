@@ -11,7 +11,7 @@ results on a local dashboard.
 Inspired by [roclark/clarktech-ncaab-predictor](https://github.com/roclark/clarktech-ncaab-predictor).
 
 > **A betting tool, not a sure thing.** Over six seasons of backtests, picks
-> with a 3+ point edge won about 55% against the closing line, and one season
+> with a 3+ point edge won about 56% against the closing line, and one season
 > of the six came in below break-even. You need 52.4% to break even at -110,
 > so even good picks lose about 4 times in 10. Bet small and track results.
 
@@ -223,22 +223,26 @@ ncaab --refresh-odds picks        # fetch fresh FanDuel/BetOnline odds (3 credit
 3. **Player availability.** A top-3 rotation player (ranked by average Game
    Score) who logs no minutes counts as an absence, and the model learns what
    each one costs (about 1.6 points for a typical top-3 player).
-4. **Bart Torvik.** Torvik's pre-game prediction for each game, from the free
+4. **Rest.** Days since each team's last game, and whether it played the day
+   before. Back-to-backs are about 4% of games, mostly early-season events and
+   conference tournaments, and the team playing its second game in two days
+   does worse than its ratings say.
+5. **Bart Torvik.** Torvik's pre-game prediction for each game, from the free
    `<season>_super_sked.json` on barttorvik.com, is an input to the model.
    Finished games use only his *archived pre-game* prediction. The file's other
    prediction uses later results, so it's used only for games not yet played.
-5. **Model.** Ridge regression, a random forest and gradient boosting are
+6. **Model.** Ridge regression, a random forest and gradient boosting are
    scored on the most recent 20% of games, and the best one is refit on all of
    them. Ridge has won each time. Games without a Torvik prediction, such as
    hypothetical matchups, power rankings and brackets, use an ESPN-only
    fallback model.
-6. **Totals.** A second model predicts combined points from both teams'
+7. **Totals.** A second model predicts combined points from both teams'
    pace and adjusted offense and defense, plus Torvik's projected score.
-7. **Moneylines.** The win probability comes from the predicted margin, then
+8. **Moneylines.** The win probability comes from the predicted margin, then
    is blended with the market's no-vig probability. The backtest picks how
-   much to trust the model: 25% model, 75% market. The model alone is too
+   much to trust the model: about 25-30% model, the rest market. The model alone is too
    confident to bet at face value.
-8. **Betting.** Every retrain backtests all three markets against six seasons
+9. **Betting.** Every retrain backtests all three markets against six seasons
    of lines, by edge size (and spread size). `picks`, `daily` and `matchup`
    use those win rates and each book's price to estimate expected profit.
 
@@ -267,14 +271,16 @@ opening lines only exist from 2023-24 on):
 
 | Model vs line | At the opening line | At the closing line |
 |---|---|---|
-| 0-2 pts | 51.1% (10,709) | 51.0% (16,364) |
-| 2-3 pts | 53.3% (2,860) | 50.7% (4,645) |
-| 3-5 pts | 56.1% (1,992) | 54.0% (3,555) |
-| 5+ pts | 62.6% (489) | 61.1% (858) |
+| 0-2 pts | 51.4% (10,680) | 51.2% (16,396) |
+| 2-3 pts | 53.2% (2,854) | 50.4% (4,609) |
+| 3-5 pts | 56.9% (2,023) | 54.7% (3,557) |
+| 5+ pts | 62.1% (493) | 60.3% (860) |
 
-**By season, 3+ point edges at the closing line:** 57.8%, 57.0%, 53.1%,
-51.2%, 57.2% and 54.8% (2021-22 to 2026-27, 250-900 bets each). The edge
-shows up in 5 of 6 seasons, but it varies a lot, and 2024-25 lost money.
+**By season, 3+ point edges at the closing line:** 57.7%, 57.7%, 53.3%,
+51.9%, 57.8% and 56.2% (2021-22 to 2026-27, 260-900 bets each). At the
+opening line: 53.5%, 57.0%, 60.1% and 63.3% (2023-24 on). The edge shows up
+in 5 of 6 seasons, but it varies a lot, and 2024-25 lost money at the close.
+Opening lines beat closing lines in every season that has both.
 The two oldest seasons use consensus lines, which may be softer than a true
 close, so their numbers may flatter the model.
 
@@ -286,16 +292,31 @@ suggest over/under bets. `matchup` shows the predicted total for reference,
 the prediction log keeps grading totals in case that changes, and
 `picks --market total` still lists them, with a warning.
 
-**Moneylines: a small edge.** With the blend above, bets with an estimated
-3-6% expected return made +5.0% per bet (1,040 bets), 6-10% made +2.8%
-(357), and 10%+ made +7.5% (90). These are mostly underdogs, so results
+**Moneylines: a small, unstable edge.** All bets with an estimated 3%+
+expected return made roughly +1% to +5% per bet, depending on the blend
+weight. But the result for each EV range swings with tiny changes to the
+model: moving the weight from 0.25 to 0.30 turned the 3-6% range from +5.0%
+to -2.8%. So a moneyline pick is judged by the pooled record of every
+backtest bet with an estimated 3%+ return, currently +0.9% per bet over 2,277
+bets, and needs that to be positive over at least 300 bets. Treat moneyline
+picks as weaker than spread picks. These are mostly underdogs, so results
 swing a lot.
 
 When the model disagrees with an opener, the line moves toward it about
 3 times as often as away.
 
+**Adding rest** (December 2026) gained about 40 units at closing lines and
+30 at openers over the 3+ point bets, compared with the same model without
+it. In a paired bootstrap by game day, the gain was positive 99% of the time.
+That figure is somewhat optimistic, since several variants were tried.
+
 Tried and rejected, with no gain in cross-validation: capping blowout margins,
-weighting recent games more, and using last season's rating as a prior.
+weighting recent games more, using last season's rating as a prior, weighting
+recent *seasons* more, travel distance, time zones, altitude, and valuing
+injuries over the whole rotation by minutes, with odds that a player sits
+again based on how many games in a row he has missed. Knowing exactly who sat
+out, even in hindsight, cut the average miss by only 0.01 points: the season
+stats and Torvik already capture most of it.
 
 ## Setup details
 
@@ -346,6 +367,7 @@ weighting recent games more, and using last season's rating as a prior.
 | `dashboard.py`, `dashboard.html` | `ncaab dashboard`: collects the data; the page template and charts |
 | `features.py` | Season-to-date team profiles and opponent-adjusted ratings |
 | `availability.py` | Player absences from box scores |
+| `schedule.py` | Rest between games |
 | `model.py` | Model selection, training and the betting-line backtest |
 | `torvik.py` | Bart Torvik predictions and team-name matching |
 | `odds.py` | The Odds API client with the credit budget |

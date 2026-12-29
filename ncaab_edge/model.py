@@ -172,6 +172,10 @@ def backtest_totals(X, y, meta, open_line, close_line, log=print):
 # --------------------------------------------------------------------------
 ML_MAX_PRICE = 400       # ignore prices beyond -400/+400: little value, noisy
 ML_EV_BUCKETS = [(0, 0.03), (0.03, 0.06), (0.06, 0.10), (0.10, 9)]
+# Picks are judged by the pooled return of every backtest bet at or above this
+# estimated EV. The return of each narrow EV range flips sign with tiny model
+# changes (a blend weight of 0.25 vs 0.30), so it's shown but not used.
+ML_POOL_EV = 0.03
 
 
 def implied(price):
@@ -206,7 +210,7 @@ def backtest_moneyline(oof, sigma, y, ml_home, ml_away, log=print):
     the no-vig market probability: k = 0 trusts the market only, 1 the model
     only. k is chosen by log loss, then every game is bet on the side with
     positive expected value at the closing price. Returns {'k', 'buckets':
-    [(ev_lo, ev_hi, roi, n)], 'n'}.
+    [(ev_lo, ev_hi, roi, n)], 'pooled': (ML_POOL_EV, roi, n), 'n'}.
     """
     from scipy.stats import norm
     mh, ma = np.asarray(ml_home, dtype=float), np.asarray(ml_away, dtype=float)
@@ -241,10 +245,20 @@ def backtest_moneyline(oof, sigma, y, ml_home, ml_away, log=print):
         label = '%d%%+' % (100 * lo) if hi > 1 else '%d-%d%%' % (100 * lo, 100 * hi)
         log('  est. EV %-7s return per bet %s (%d bets)' % (
             label, '%+.1f%%' % (100 * roi) if n else '   -  ', n))
-    return {'k': k, 'buckets': buckets, 'n': int(ok.sum())}
+    s = ev >= ML_POOL_EV
+    pooled = (ML_POOL_EV, float(pnl[s].mean()) if s.any() else None, int(s.sum()))
+    log('  est. EV %d%%+ pooled (used for picks): return per bet %s (%d bets)' % (
+        100 * ML_POOL_EV, '%+.1f%%' % (100 * pooled[1]) if pooled[2] else '-', pooled[2]))
+    return {'k': k, 'buckets': buckets, 'pooled': pooled, 'n': int(ok.sum())}
 
 
 def ml_bucket(bundle_ml, ev):
+    """(backtest return per bet, bets) to judge a moneyline bet with this
+    estimated EV: the pooled record of all bets at ML_POOL_EV or more, else
+    (below it, or for models saved before pooling) its EV range."""
+    pooled = (bundle_ml or {}).get('pooled')
+    if pooled and ev >= pooled[0]:
+        return pooled[1], pooled[2]
     for lo, hi, roi, n in (bundle_ml or {}).get('buckets', []):
         if lo <= ev < hi:
             return roi, n

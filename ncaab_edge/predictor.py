@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from . import availability, data, espn, features, lines, model, torvik
-from .paths import PROFILES_PATH, ROTATION_PATH
+from . import availability, data, espn, features, lines, model, schedule, torvik
+from .paths import LAST_GAMES_PATH, PROFILES_PATH, ROTATION_PATH
 
 
 # sports-reference.com style names (common in bracket files from other sources)
@@ -77,8 +77,10 @@ def update(log=print):
                                        teams['away_id'])
     pregame = availability.game_features(miss, meta['game_id'], teams['home_id'],
                                          teams['away_id'], guess=True)
-    X_pregame = pd.concat([X, pregame], axis=1)
-    X = pd.concat([X, avail], axis=1)
+    rest = schedule.game_features(schedule.rest_table(games), meta['game_id'],
+                                  teams['home_id'], teams['away_id'])
+    X_pregame = pd.concat([X, pregame, rest], axis=1)
+    X = pd.concat([X, avail, rest], axis=1)
     log('Reading historical betting lines...')
     hl = {k: np.asarray(v, dtype=float) if k != 'source' else v
           for k, v in lines.table(meta['game_id']).items()}
@@ -110,6 +112,7 @@ def update(log=print):
     bundle['totals'] = _totals(Xt, meta, tv_total, hl, log)
     bundle['seasons'] = seasons
     availability.rotation_table(trackers).to_csv(ROTATION_PATH, index=False)
+    schedule.last_games(games).to_csv(LAST_GAMES_PATH, index=False)
 
     current = games[games['season'] == season]
     if current.empty:  # offseason: fall back to last season's final profiles
@@ -167,6 +170,8 @@ class Predictor:
                                                           'player_id': str}) \
             if ROTATION_PATH.exists() else pd.DataFrame(
                 columns=['team_id', 'player_id', 'player', 'played_last'])
+        self.last_games = pd.read_csv(LAST_GAMES_PATH, dtype=str) \
+            .set_index('team_id')['last_date'].to_dict() if LAST_GAMES_PATH.exists() else {}
         self.forced_out = {self._player(n) for n in out}
         self.forced_back = {self._player(n) for n in back}
 
@@ -206,12 +211,27 @@ class Predictor:
             rows.append((len(out), out['value'].clip(lower=0).sum()))
         return np.array(rows, dtype=float).reshape(-1, 2)
 
+    def rest(self, home_ids, away_ids, day):
+        """Rest features for games on ``day``. No difference when day is None
+        (hypothetical matchups) or already in the training data (past games
+        shown by `daily`; the saved last-game dates only cover the future)."""
+        through = date.fromisoformat(self.bundle['trained_through'])
+        if day is None or day <= through:
+            return schedule.features(np.full(len(home_ids), schedule.MAX_REST),
+                                     np.full(len(home_ids), schedule.MAX_REST))
+        teams = sorted(set(home_ids) | set(away_ids))
+        by_team = dict(zip(teams, schedule.rest_days(teams, day, self.last_games,
+                                                     espn.scoreboard, through)))
+        return schedule.features([by_team[t] for t in home_ids],
+                                 [by_team[t] for t in away_ids])
+
     def predict(self, home_ids, away_ids, neutral, use_availability=True,
-                torvik_margin=None):
+                torvik_margin=None, day=None):
         """Predicted home margins and home win probabilities.
 
         torvik_margin: Torvik's predicted home margin per game (NaN/None where
         unavailable). Games with one use the main model, others the fallback.
+        day: the game date, for rest between games (None = assume equal rest).
         """
         h = self.profiles.loc[list(home_ids)]
         a = self.profiles.loc[list(away_ids)]
@@ -221,6 +241,8 @@ class Predictor:
         else:
             d = np.zeros((len(X), 2))
         X['d_top3_out'], X['d_value_out'] = d[:, 0], d[:, 1]
+        r = self.rest(list(home_ids), list(away_ids), day)
+        X['d_rest'], X['d_b2b'] = r['d_rest'].values, r['d_b2b'].values
         tv = np.full(len(X), np.nan) if torvik_margin is None else \
             np.asarray(torvik_margin, dtype=float)
         self.used_torvik = np.isfinite(tv)

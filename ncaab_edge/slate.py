@@ -58,9 +58,10 @@ def evaluate(pred, day, log=True, fetch_odds=True):
     tt = np.array([tt_map.get(e['id'], np.nan) for e in events], dtype=float)
     home, away = [r[2] for r in rows], [r[3] for r in rows]
     neutral = [bool(r[1].get('neutralSite')) for r in rows]
-    margins, probs = pred.predict(home, away, neutral, torvik_margin=tv)
+    margins, probs = pred.predict(home, away, neutral, torvik_margin=tv, day=day)
     used_tv = pred.used_torvik.copy()
-    healthy, _ = pred.predict(home, away, neutral, use_availability=False, torvik_margin=tv)
+    healthy, _ = pred.predict(home, away, neutral, use_availability=False,
+                              torvik_margin=tv, day=day)
     totals, used_tt = pred.predict_total(home, away, neutral, torvik_total=tt)
 
     out = []
@@ -172,7 +173,7 @@ def candidates(pred, games, sizing, markets=DEFAULT_MARKETS,
         if 'ml' in markets and qualifies(g, 'ml', min_ml=min_ml):
             b = g['ml']
             team = g['hname'] if b['side'] == 'home' else g['aname']
-            flags = ['backtest: %+.1f%% per bet on %d bets with this estimated EV'
+            flags = ['backtest: %+.1f%% per bet on %d moneyline bets with estimated EV 3%%+'
                      % (100 * b['hist_roi'], b['hist_n'])]
             per_game.append({
                 'market': 'ml', 'label': '%s ML' % team, 'bet': '%s ML' % team,

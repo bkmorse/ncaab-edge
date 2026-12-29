@@ -66,7 +66,7 @@ def resolve_bet(pred, text, vs=None, on=None):
     elif hid in pred.profiles.index and aid in pred.profiles.index:
         tv = torvik.upcoming(day, [event], pred.teams).get(event['id'], np.nan)
         tv_total = torvik.upcoming.totals.get(event['id'], np.nan)
-        sp, _ = pred.predict([hid], [aid], [neutral], torvik_margin=[tv])
+        sp, _ = pred.predict([hid], [aid], [neutral], torvik_margin=[tv], day=day)
         margin = sp[0] if team_home else -sp[0]
         leg.update(model_margin='%.1f' % margin,
                    model='espn+torvik' if pred.used_torvik[0] else 'espn')

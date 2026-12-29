@@ -127,3 +127,15 @@ def test_price_alone_cannot_make_a_spread_or_total_pick():
     assert slate.qualifies(g, 'total')
     g = {'spread': {'ev': 0.01, 'edge': 3.5, 'rate': 0.525}}
     assert not slate.qualifies(g, 'spread')
+
+
+def test_moneyline_picks_use_the_pooled_record():
+    from ncaab_edge import model
+    cal = {'k': 1.0, 'buckets': [(0.03, 0.06, -0.05, 1400), (0.06, 0.1, 0.14, 600),
+                                 (0.1, 9, 0.01, 260)], 'pooled': (0.03, 0.01, 2260)}
+    assert model.ml_bucket(cal, 0.04) == (0.01, 2260)    # not the 3-6% range's -5%
+    assert model.ml_bucket(cal, 0.08) == (0.01, 2260)    # nor the 6-10% range's +14%
+    cal['buckets'].insert(0, (0, 0.03, -0.04, 3000))
+    assert model.ml_bucket(cal, 0.01) == (-0.04, 3000)   # below 3%: its own range
+    del cal['pooled']
+    assert model.ml_bucket(cal, 0.04) == (-0.05, 1400)   # older saved models
