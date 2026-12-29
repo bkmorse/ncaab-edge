@@ -14,15 +14,13 @@ def test_augment_mirrors_only_neutral_games():
     assert list(ya) == [7.0, -3.0, 3.0]
 
 
-def test_cover_rate_shrinks_small_cells_toward_edge_rate():
+def test_cover_rate_uses_edge_size_only():
     bundle = {'ats': {
         'close': [(0, 2, 0.5, 1000), (2, 3, 0.52, 1000), (3, 5, 0.56, 1000), (5, 99, 0.6, 1000)],
-        'close_by_spread': [(20, 99, 3, 5, 0, 10)],   # 0 wins in 10 bets: tiny, noisy cell
+        'close_by_spread': [(20, 99, 3, 5, 0, 10)],   # spread-size cells are ignored
     }}
-    rate, n = model.cover_rate(bundle, 4.0, 25.0)
-    assert n == 10
-    assert rate == pytest.approx((0 + model.SHRINK * 0.56) / (10 + model.SHRINK))
-    assert 0.5 < rate < 0.56          # pulled down, but not to 0%
+    assert model.cover_rate(bundle, 4.0, 25.0) == (0.56, 1000)
+    assert model.cover_rate(bundle, -6.0, 3.0) == (0.6, 1000)
 
 
 def test_backtest_ats_counts_covers_correctly():

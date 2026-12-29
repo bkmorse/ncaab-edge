@@ -83,7 +83,6 @@ def train(X, y, meta, log=print, augment=True):
 EDGE_BUCKETS = [(0, 2), (2, 3), (3, 5), (5, 99)]
 SPREAD_BUCKETS = [(0, 10), (10, 20), (20, 99)]
 TOTAL_EDGE_BUCKETS = [(0, 2), (2, 4), (4, 6), (6, 99)]
-SHRINK = 100  # pseudo-bets pulling small spread x edge cells toward the edge-only rate
 
 
 def out_of_fold(X, X_pregame, y, meta, augment=True):
@@ -296,15 +295,15 @@ def ml_bucket(bundle_ml, ev):
 
 
 def cover_rate(bundle, edge, spread, which='close'):
-    """Backtest cover rate for this edge AND spread size, shrunk toward the
-    edge-only rate when the cell has few bets. Returns (rate, n_bets)."""
-    base, _ = ats_rate(bundle, edge, which)
-    if base is None:
-        return None, 0
-    for slo, shi, lo, hi, wins, n in bundle.get('ats', {}).get(which + '_by_spread', []):
-        if slo <= abs(spread) < shi and lo <= abs(edge) < hi:
-            return (wins + SHRINK * base) / (n + SHRINK), n
-    return base, 0
+    """Backtest cover rate for a bet with this edge. Returns (rate, n_bets).
+
+    Only the edge size matters. Rates by edge AND spread size (kept in the
+    bundle as '<which>_by_spread') used to adjust this, but tested season by
+    season on data they weren't built from, they made the claimed rates worse,
+    not better: big spreads claimed 56% and covered 50%. ``spread`` is
+    accepted for that history and ignored.
+    """
+    return ats_rate(bundle, edge, which)
 
 
 def ats_rate(bundle, edge, which):

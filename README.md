@@ -285,8 +285,8 @@ ncaab picks --refresh-odds        # fetch fresh FanDuel/BetOnline odds (3 credit
    much to trust the model: about 25-30% model, the rest market. The model alone is too
    confident to bet at face value.
 9. **Betting.** Every retrain backtests all three markets against six seasons
-   of lines, by edge size (and spread size). `picks`, `daily` and `matchup`
-   use those win rates and each book's price to estimate expected profit.
+   of lines, by edge size. `picks`, `daily` and `matchup` use those win
+   rates and each book's price to estimate expected profit.
 
 `picks` requires a 3+ point edge on spreads and a backtested win rate of at
 least 53%, so a generous price alone can't make a pick. It leaves out picks
@@ -464,6 +464,14 @@ GitHub Actions runs both on every push, on Python 3.10-3.14
 - **Backtests aren't guarantees.** 55% against closing lines is unusually
   strong, it varied from 51% to 58% by season, and markets adapt. `ncaab
   record` tracks the live results: trust those over the backtest.
+- **Claimed win chances, checked on unseen seasons** (December 2026): each
+  season's picks were rated using only the seasons before it. Spread picks
+  claimed 54.1% and covered 54.5% (3,357 bets), and moneyline picks claimed
+  36% and won 40% (453 bets), so neither overstates its odds. Within spread
+  picks, though, a higher claimed rate didn't reliably mean a higher real
+  one, so treat 54% and 55% as the same. Adjusting the rate for the size of
+  the spread made it worse (big spreads claimed 56% and covered 50%), so that
+  adjustment was dropped.
 - **Big spreads (20+)** have the least backtest data, and late garbage-time
   scoring often decides them. Keep those stakes smaller.
 - **Injuries are guessed** from who missed the last game. That's right about
