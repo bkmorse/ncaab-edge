@@ -22,7 +22,8 @@ from datetime import date, timedelta
 
 from . import alert, dashboard, odds
 from .cmd_bets import cmd_bet, cmd_bets, cmd_parlay
-from .cmd_predict import (cmd_bankroll, cmd_daily, cmd_lineup, cmd_matchup, cmd_picks,
+from .cmd_matchup import cmd_matchup
+from .cmd_predict import (cmd_bankroll, cmd_daily, cmd_lineup, cmd_picks,
                           cmd_rankings, cmd_record, cmd_teams, cmd_tournament)
 from .slate import MIN_ML_EV, MIN_SPREAD_EDGE, MIN_TOTAL_EDGE
 from .market import VALUE_EDGE

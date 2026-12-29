@@ -1,13 +1,12 @@
 """Prediction commands: daily, matchup, picks, rankings, tournament, lineup, teams."""
 import sys
-from datetime import date, timedelta
+from datetime import date
 
 import numpy as np
 
 from . import espn, features, model, odds, settings, slate, torvik, tracking
-from .market import (SHORT_BOOK, VALUE_EDGE, all_lines, all_moneylines, all_totals, best_line,
-                     best_moneyline, bet_view, break_even, dk_prices, fmt_line,
-                     fmt_pct, fmt_price, hist, market_line, parse_line, stake_for)
+from .market import (SHORT_BOOK, VALUE_EDGE, all_lines, best_line,
+                     bet_view, fmt_pct, fmt_price, hist, market_line, stake_for)
 
 
 # --------------------------------------------------------------------------
@@ -93,110 +92,6 @@ def cmd_daily(args, pred):
           % (VALUE_EDGE, hist(pred, 4)))
     print('OUT = top-3 player assumed unavailable (missed last game). '
           'Override with --out/--back.')
-
-
-def print_lineup(pred, tid, tname):
-    r = pred.lineup(tid)
-    if r.empty:
-        print('%s: no player data yet' % tname)
-        return
-    print('%s top players: %s' % (tname, ', '.join(
-        '%s %s%s' % (p.player, 'OUT' if p.out else 'in',
-                     ' (%s)' % p.why if p.why else '') for p in r.itertuples())))
-
-
-def print_book_line(pred, text, hid, aid, spread, hname, aname):
-    label, _, line_text = text.partition(':') if ':' in text else ('Your line', '', text)
-    home_line = parse_line(pred, line_text, hid, aid)
-    edge, side = bet_view(pred, spread, home_line, hname, aname)
-    print('%s: %s -> model edge %.1f pts, lean %s' % (
-        label.strip(), fmt_line(hname, home_line), abs(edge), side))
-    print('  Edges this size: %s (break-even 52.4%% at -110).' % hist(pred, edge))
-
-
-def find_game(hid, aid, days=4):
-    """(date, event) for home hid vs away aid in the next few days, or None."""
-    for k in range(days):
-        day = date.today() + timedelta(days=k)
-        for event in espn.scoreboard(day):
-            ids = {c['homeAway']: c['team']['id']
-                   for c in event['competitions'][0]['competitors']}
-            if ids.get('home') == hid and ids.get('away') == aid:
-                return day, event
-    return None
-
-
-def print_market(pred, hid, aid, spread, hname, aname, total=None, used_tt=False,
-                 win_prob=None, used_tv=False):
-    """Compare to the betting line if the game is on the next few days' slate."""
-    for k in range(4):
-        day = date.today() + timedelta(days=k)
-        for event in espn.scoreboard(day):
-            comp = event['competitions'][0]
-            ids = {c['homeAway']: c['team']['id'] for c in comp['competitors']}
-            if ids.get('home') != hid or ids.get('away') != aid:
-                continue
-            cur, opening = market_line(comp)
-            if cur is None:
-                print('DraftKings: no line posted yet (%s).' % day)
-            else:
-                edge, side = bet_view(pred, spread, cur, hname, aname)
-                print('DraftKings (%s): %s' % (day, fmt_line(hname, cur)), end='')
-                if opening is not None and opening != cur:
-                    print('   (opened %s; moved %.1f pts toward %s)' % (
-                        fmt_line(hname, opening), abs(cur - opening),
-                        hname if cur < opening else aname), end='')
-                pr = dk_prices(comp)[0 if edge >= 0 else 1]
-                print(' -> edge %.1f, lean %s (%s, break-even %.1f%%)'
-                      % (abs(edge), side, fmt_price(pr), 100 * break_even(pr)))
-                if opening is not None and (cur - opening) * edge < 0 and \
-                   abs(cur - opening) >= 2:
-                    print('  Note: the line moved %.1f pts AWAY from the model. That '
-                          'often means news the model lacks (injury, lineup).'
-                          % abs(cur - opening))
-            book_odds = odds.lines([day])
-            opened = odds.first_seen()
-            for book, (bl, hp, ap) in sorted(book_odds.get(event['id'], {}).items()):
-                e, sd = bet_view(pred, spread, bl, hname, aname)
-                pr = hp if e >= 0 else ap
-                first = opened.get((event['id'], book))
-                print('%s: %s%s -> edge %.1f, lean %s (%s, break-even %.1f%%)' % (
-                    book, fmt_line(hname, bl),
-                    ('   first seen %s' % fmt_line(hname, first))
-                    if first is not None and first != bl else '', abs(e), sd,
-                    fmt_price(pr), 100 * break_even(pr)))
-            lines = all_lines(event['id'], comp, book_odds)
-            best = best_line(pred, spread, lines)
-            if best:
-                side = bet_view(pred, spread, best['line'], hname, aname)[1]
-                print('%s: %s %s at %s. Backtest win rate for this edge: %.1f%% '
-                      'vs %.1f%% needed -> expected %+.1f%% per bet.' % (
-                          'Best bet' if best['ev'] > 0 else 'No bet (best available)',
-                          side, fmt_price(best['price']), best['book'],
-                          100 * best['rate'], 100 * best['break_even'], 100 * best['ev']))
-                print('  (%s)' % hist(pred, best['edge']))
-            mk = odds.markets([day])
-            if total is not None:
-                tl = all_totals(event['id'], comp, mk)
-                if tl:
-                    # No over/under suggestion: totals showed no edge vs closing totals.
-                    print('Totals: %s (model %.1f; for reference only, totals showed no '
-                          'edge in backtests)' % (', '.join('%s %g' % (SHORT_BOOK.get(b, b), l)
-                                                            for b, l, _, _ in tl), total))
-            if win_prob is not None:
-                bm = best_moneyline(pred.ml_calibration(used_tv), win_prob,
-                                    all_moneylines(event['id'], comp, mk))
-                if bm:
-                    team = hname if bm['side'] == 'home' else aname
-                    print('%s: %s %s at %s. Win chance %.1f%% (blend of model and market) vs '
-                          '%.1f%% needed -> expected %+.1f%% per bet.' % (
-                              'Best moneyline' if bm['ev'] > 0 else 'No moneyline bet (best available)',
-                              team, fmt_price(bm['price']), bm['book'], 100 * bm['prob'],
-                              100 * bm['break_even'], 100 * bm['ev']))
-            if not odds.api_key():
-                print('(Set ODDS_API_KEY to also see FanDuel and BetOnline.)')
-            print()
-            return
 
 
 def cmd_picks(args, pred):
@@ -374,64 +269,6 @@ def cmd_lineup(args, pred):
     for p in r.itertuples():
         print('%-4d %-26s %7.1f %7.1f  %s' % (p.rank, p.player, p.value, p.minutes,
               ('OUT - ' + p.why) if p.out else ('in' + (' - ' + p.why if p.why else ''))))
-
-
-def cmd_matchup(args, pred):
-    hid, aid = pred.resolve(args.home), pred.resolve(args.away)
-    found = find_game(hid, aid)
-    tv = np.nan
-    tt = np.nan
-    if found:
-        tv = torvik.upcoming(found[0], [found[1]], pred.teams).get(found[1]['id'], np.nan)
-        tt = torvik.upcoming.totals.get(found[1]['id'], np.nan)
-        args.neutral = args.neutral or bool(found[1]['competitions'][0].get('neutralSite'))
-    day = found[0] if found else None
-    full, _ = pred.predict([hid], [aid], [args.neutral], use_availability=False,
-                           torvik_margin=[tv], day=day)
-    spread, prob = pred.predict([hid], [aid], [args.neutral], torvik_margin=[tv], day=day)
-    spread, prob = spread[0], prob[0]
-    used_tv = bool(pred.used_torvik[0])
-    pred.cur_ats = pred.ats_bundle(0)
-    totals, used_tt = pred.predict_total([hid], [aid], [args.neutral], torvik_total=[tt])
-    hname, aname = pred.name(hid), pred.name(aid)
-    where = 'neutral site' if args.neutral else 'at %s' % hname
-    print('%s (%s) vs %s (%s), %s\n' % (aname, pred.record(aid), hname,
-                                       pred.record(hid), where))
-    winner, margin, wp = (hname, spread, prob) if spread >= 0 \
-        else (aname, -spread, 1 - prob)
-    print('Prediction: %s by %.1f  (win probability %s)'
-          % (winner, margin, fmt_pct(wp)))
-    if np.isfinite(tv):
-        print('  Model = ESPN stats + Torvik. Torvik alone: %s by %.1f' % (
-            hname if tv >= 0 else aname, abs(tv)))
-    else:
-        print('  Model = ESPN stats only (no Torvik prediction for this game)')
-    if abs(full[0] - spread) > 0.05:
-        print('  (%s by %.1f if everyone plays; absences shift it %.1f pts)'
-              % (hname if full[0] >= 0 else aname, abs(full[0]), abs(full[0] - spread)))
-    if totals is not None:
-        print('Total points: %.1f%s' % (totals[0], '  (Torvik: %.0f)' % tt if np.isfinite(tt)
-                                         else ''))
-    print()
-    for tid, tname in ((aid, aname), (hid, hname)):
-        print_lineup(pred, tid, tname)
-    print()
-    print_market(pred, hid, aid, spread, hname, aname,
-                 totals[0] if totals is not None else None,
-                 bool(used_tt[0]) if totals is not None else False, prob, used_tv)
-    for book_line in args.line:
-        print_book_line(pred, book_line, hid, aid, spread, hname, aname)
-    if args.line:
-        print()
-    cols = [('srs', 'Rating (SRS)', '%+.1f'), ('adj_off', 'Adj. offense', '%+.1f'),
-            ('adj_def', 'Adj. defense (higher=better)', '%+.1f'),
-            ('pace', 'Pace (poss/game)', '%.1f'), ('efg', 'Effective FG%', '%.3f'),
-            ('tov_pct', 'Turnover rate', '%.3f'), ('orb_pct', 'Off. rebound %', '%.3f'),
-            ('sos', 'Strength of schedule', '%+.1f')]
-    print('%-30s %12s %12s' % ('', aname[:12], hname[:12]))
-    for col, label, f in cols:
-        print('%-30s %12s %12s' % (label, f % pred.profiles.loc[aid, col],
-                                  f % pred.profiles.loc[hid, col]))
 
 
 def neutral_matrix(pred, ids, use_availability=True):

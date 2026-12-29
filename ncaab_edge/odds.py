@@ -39,6 +39,7 @@ FORCE_REFRESH = False     # set by --refresh-odds (still within the daily budget
 EASTERN = ZoneInfo('America/New_York')
 
 _memo = {}
+last_note = None   # data age / credits from the last markets() call
 
 
 def api_key():
@@ -207,11 +208,13 @@ def parse_events(events, matched):
     return out
 
 
-def markets(days, books=None):
+def markets(days, books=None, quiet=False):
     """Spreads, totals and moneylines for ``days`` (see parse_events).
 
-    All empty when no API key is configured.
+    All empty when no API key is configured. The data age and credit status
+    is printed (unless ``quiet``) and kept in ``last_note``.
     """
+    global last_note
     key = api_key()
     if not key:
         return {'spreads': {}, 'totals': {}, 'h2h': {}}
@@ -229,7 +232,8 @@ def markets(days, books=None):
         _log_seen([[now, eid, book, line, hp]
                    for eid, books_ in out['spreads'].items()
                    for book, (line, hp, _) in books_.items()])
-    if note:
+    last_note = note
+    if note and not quiet:
         print('(FanDuel/BetOnline: %s)' % note)
     _memo[memo_key] = out
     return out

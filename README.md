@@ -87,7 +87,7 @@ ncaab picks -n 10 --date 2026-12-30 --min-edge 4
 ncaab picks --market spread       # one market only (spread or ml; repeatable)
 ncaab daily                       # every D1 game today: pick, spread, win %, lines
 ncaab daily --value               # only games where model and line differ by 3+ pts
-ncaab matchup fsu syracuse        # one game in detail: lineups, every book, best bet
+ncaab matchup fsu syracuse        # one game: verdict first, then prediction, lines, players
 ncaab matchup duke unc --neutral  # hypothetical neutral-site game
 ncaab rankings --top 25           # power rankings (full-strength rosters)
 ncaab tournament example-bracket.csv -n 20000   # simulate a 64-team bracket (see example-bracket.csv)
@@ -355,7 +355,8 @@ stats and Torvik already capture most of it.
 | Module | What it does |
 |---|---|
 | `cli.py` | Command-line options, `alert` setup; dispatches to the command modules |
-| `cmd_predict.py` | `daily`, `matchup`, `picks`, `record`, `bankroll`, `rankings`, `tournament`, `lineup`, `teams` |
+| `cmd_predict.py` | `daily`, `picks`, `record`, `bankroll`, `rankings`, `tournament`, `lineup`, `teams` |
+| `cmd_matchup.py` | `matchup`: verdict, prediction, lines by book, bets, players, stats |
 | `cmd_bets.py` | `bet`, `parlay`, `bets` |
 | `predictor.py` | Training (`update`), the `Predictor` class, team-name lookup |
 | `slate.py` | Evaluates a day's games in every market; the candidate bets behind `picks` |
