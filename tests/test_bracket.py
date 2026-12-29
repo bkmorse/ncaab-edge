@@ -70,3 +70,11 @@ def test_event_kind():
     assert data.event_kind(ev(5, 2, 'TRNMNT', True, '03')) == 'conf'
     assert data.event_kind(ev(None, 2, 'TRNMNT', True, '11')) == 'neutral_reg'   # Maui etc.
     assert data.event_kind(ev()) == 'regular'
+
+
+def test_box_score_check():
+    import pandas as pd
+    g = pd.DataFrame({'home_fgm': [30, 30], 'home_tpm': [8, 8], 'home_ftm': [10, 10],
+                      'home_pts': [78, 90], 'away_fgm': [25, 25], 'away_tpm': [5, 5],
+                      'away_ftm': [12, 12], 'away_pts': [67, 67]})
+    assert list(data.box_score_ok(g)) == [True, False]

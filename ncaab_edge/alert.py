@@ -15,6 +15,7 @@ BetOnline prices before notifying. Each game is alerted at most once.
 Both run on a schedule with launchd (macOS's built-in scheduler; a run missed
 while the Mac slept happens when it wakes): `--install` for the nightly job,
 `--install --watch` for the watcher (every 30 minutes, quiet overnight).
+`ncaab update --install` adds a morning retrain (6 am) with the same scheduler.
 """
 import contextlib
 import io
@@ -32,6 +33,8 @@ LABEL = 'com.ncaab-edge.alert'
 WATCH_LABEL = 'com.ncaab-edge.watch'
 PLIST = os.path.expanduser('~/Library/LaunchAgents/%s.plist' % LABEL)
 WATCH_PLIST = os.path.expanduser('~/Library/LaunchAgents/%s.plist' % WATCH_LABEL)
+UPDATE_LABEL = 'com.ncaab-edge.update'
+UPDATE_PLIST = os.path.expanduser('~/Library/LaunchAgents/%s.plist' % UPDATE_LABEL)
 SEEN_FILE = ALERTS_DIR / 'seen_lines.json'   # game id -> when its line was first seen
 WATCH_LOG = ALERTS_DIR / 'watch.txt'
 QUIET_HOURS = (1, 8)       # the watcher does nothing from 1 am to 8 am
@@ -223,8 +226,19 @@ def install_watch(minutes=30, python=None):
                       {'StartInterval': int(minutes * 60), 'RunAtLoad': True}))
 
 
-def uninstall(watcher=False):
-    label, plist = (WATCH_LABEL, WATCH_PLIST) if watcher else (LABEL, PLIST)
+def install_update(hour=6, minute=0, python=None):
+    """Write and load the morning retrain job (`ncaab update`), so the first
+    command of the day doesn't have to wait for it."""
+    return _load(UPDATE_LABEL, UPDATE_PLIST,
+                 _job(UPDATE_LABEL, ['update'], python,
+                      {'StartCalendarInterval': {'Hour': hour, 'Minute': minute}}))
+
+
+def uninstall(watcher=False, job=None):
+    """Remove a job: job = 'nightly' (default), 'watch' or 'update'."""
+    job = job or ('watch' if watcher else 'nightly')
+    label, plist = {'nightly': (LABEL, PLIST), 'watch': (WATCH_LABEL, WATCH_PLIST),
+                    'update': (UPDATE_LABEL, UPDATE_PLIST)}[job]
     _launchctl('bootout', label, plist)
     if os.path.exists(plist):
         os.remove(plist)
@@ -237,6 +251,15 @@ def installed():
     if not os.path.exists(PLIST):
         return None
     with open(PLIST, 'rb') as f:
+        t = plistlib.load(f).get('StartCalendarInterval', {})
+    return t.get('Hour'), t.get('Minute', 0)
+
+
+def update_installed():
+    """(hour, minute) of the morning retrain job, or None."""
+    if not os.path.exists(UPDATE_PLIST):
+        return None
+    with open(UPDATE_PLIST, 'rb') as f:
         t = plistlib.load(f).get('StartCalendarInterval', {})
     return t.get('Hour'), t.get('Minute', 0)
 

@@ -85,3 +85,14 @@ def test_mark_seen_forgets_old_games(tmp_path, monkeypatch):
     alert.mark_seen(['old'], now=datetime(2026, 12, 1))
     alert.mark_seen(['new'], now=datetime(2026, 12, 29))
     assert set(alert.load_seen()) == {'new'}
+
+
+def test_install_update_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(alert, 'UPDATE_PLIST', str(tmp_path / 'update.plist'))
+    monkeypatch.setattr(alert, '_launchctl', lambda *a: type('R', (), {'returncode': 0,
+                                                                         'stderr': ''})())
+    alert.install_update(6, 15, python='/venv/bin/python')
+    job = plistlib.loads((tmp_path / 'update.plist').read_bytes())
+    assert job['ProgramArguments'][-1] == 'update'
+    assert alert.update_installed() == (6, 15)
+    assert alert.uninstall(job='update') and alert.update_installed() is None

@@ -1,6 +1,6 @@
 """NCAAB predictor command line.
 
-    ncaab update                     download new games, retrain
+    ncaab update [--install]         download new games, retrain (--install: every morning)
     ncaab picks [-n 5] [--date D]    best bets: spreads and moneylines
     ncaab daily [--date D]           every game on a date
     ncaab matchup HOME AWAY          one game in detail
@@ -44,7 +44,11 @@ def main(argv=None):
                    help='Treat this player as available even if he missed '
                    'the last game (repeatable).')
     sub = p.add_subparsers(dest='cmd', required=True)
-    sub.add_parser('update', help='Download new games and retrain the model.')
+    up = sub.add_parser('update', help='Download new games and retrain the model.')
+    up.add_argument('--install', action='store_true',
+                    help='Retrain every morning automatically (macOS launchd)')
+    up.add_argument('--time', default='06:00', help='Time for --install, HH:MM (default 06:00)')
+    up.add_argument('--uninstall', action='store_true', help='Remove the morning retrain')
     d = sub.add_parser('daily', help='Predict every D1 game on a date.')
     d.add_argument('--date', help='YYYY-MM-DD (default: today)')
     d.add_argument('--value', type=float, metavar='PTS', nargs='?', const=VALUE_EDGE,
@@ -140,7 +144,19 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     if args.cmd == 'update':
-        update()
+        if args.uninstall:
+            print('Morning retrain removed.' if alert.uninstall(job='update')
+                  else 'No morning retrain was installed.')
+        elif args.install:
+            hour, minute = _hhmm(args.time)
+            path = alert.install_update(hour, minute)
+            print('Morning retrain installed: runs `ncaab update` every day at %02d:%02d (or '
+                  'when the Mac next wakes, if it was asleep).' % (hour, minute))
+            print('  Job file: %s' % path)
+            print('  Log:      %s' % (alert.ALERTS_DIR / 'launchd.log'))
+            print('  Remove with: ncaab update --uninstall')
+        else:
+            update()
         return
     if args.cmd == 'alert' and (args.install or args.uninstall or args.status):
         return cmd_alert_setup(args)
@@ -193,11 +209,7 @@ def cmd_alert_setup(args):
         print('  Remove with: ncaab alert --watch --uninstall')
         return
     if args.install:
-        try:
-            hour, minute = (int(x) for x in args.time.split(':'))
-            assert 0 <= hour < 24 and 0 <= minute < 60
-        except (ValueError, AssertionError):
-            raise SystemExit('Use --time HH:MM, e.g. --time 21:30.')
+        hour, minute = _hhmm(args.time)
         path = alert.install(hour, minute)
         print('Nightly alert installed: runs every day at %02d:%02d (or when the Mac next '
               'wakes, if it was asleep).' % (hour, minute))
@@ -211,3 +223,15 @@ def cmd_alert_setup(args):
     every = alert.watch_installed()
     print('Line watcher:  %s' % ('installed, checks every %d minutes' % every if every
                                  else 'not installed (ncaab alert --watch --install)'))
+    up = alert.update_installed()
+    print('Morning retrain: %s' % ('installed, runs daily at %02d:%02d' % up if up
+                                   else 'not installed (ncaab update --install)'))
+
+
+def _hhmm(text):
+    try:
+        hour, minute = (int(x) for x in text.split(':'))
+        assert 0 <= hour < 24 and 0 <= minute < 60
+    except (ValueError, AssertionError):
+        raise SystemExit('Use --time HH:MM, e.g. --time 21:30.')
+    return hour, minute

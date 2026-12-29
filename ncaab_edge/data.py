@@ -118,9 +118,27 @@ def fetch_season(season, until, log=print):
     return games
 
 
+BOX_TOLERANCE = 5   # points; a bigger gap means the box score is wrong
+
+
+def box_score_ok(games):
+    """True where both teams' points match their box score (2 x FGM + 3PM +
+    FTM) within BOX_TOLERANCE. A few dozen ESPN box scores are off by a point
+    or two (stat-keeping slips); the handful off by more are unusable."""
+    ok = pd.Series(True, index=games.index)
+    for side in ('home', 'away'):
+        calc = 2 * games[side + '_fgm'] + games[side + '_tpm'] + games[side + '_ftm']
+        ok &= (calc - games[side + '_pts']).abs() <= BOX_TOLERANCE
+    return ok
+
+
 def load_games(seasons, until, log=print):
-    return pd.concat([fetch_season(s, until, log) for s in seasons],
-                     ignore_index=True)
+    games = pd.concat([fetch_season(s, until, log) for s in seasons], ignore_index=True)
+    ok = box_score_ok(games)
+    if (~ok).any():
+        log('  Left out %d games whose box score doesn\'t match the final score.'
+            % (~ok).sum())
+    return games[ok].reset_index(drop=True)
 
 
 PLAYER_STATS = ['min', 'pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta',

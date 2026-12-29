@@ -64,7 +64,7 @@ biggest against **opening** lines, so bet early.
 
 | When | Run | Why |
 |---|---|---|
-| Once | `ncaab bankroll 500`, `ncaab alert --install` and `ncaab alert --watch --install` | Sizes every pick; notifies you when new lines look like picks, plus an evening summary |
+| Once | `ncaab bankroll 500`, `ncaab alert --install`, `ncaab alert --watch --install` and `ncaab update --install` | Sizes every pick; notifies you when new lines look like picks, plus an evening summary; retrains at 6 am so commands are fast all day |
 | When a "new lines" notification arrives | Check `alerts/watch.txt` (or `ncaab picks --date YYYY-MM-DD`) and bet soon | Opening lines are where the model did best, and they move within hours |
 | Morning of the game | `ncaab picks` and check injury news | Override the absence guesses with `--out`/`--back` |
 | After you bet | `ncaab bet "TEAM +3.5" --price -110 --book BetOnline --stake 1` | Records the model's view at bet time |
@@ -227,6 +227,8 @@ ncaab bets --delete 3             # remove a mistaken entry
 
 ```
 ncaab update                      # retrain now (otherwise automatic once per day)
+ncaab update --install            # retrain every morning at 6 (--time 05:30 to change)
+ncaab update --uninstall
 ncaab --no-update daily           # skip the daily retrain
 ncaab --refresh-odds picks        # fetch fresh FanDuel/BetOnline odds (3 credits)
 ```
@@ -294,30 +296,41 @@ opening lines only exist from 2023-24 on):
 
 | Model vs line | At the opening line | At the closing line |
 |---|---|---|
-| 0-2 pts | 51.4% (10,680) | 51.1% (15,779) |
-| 2-3 pts | 53.2% (2,854) | 50.5% (4,415) |
-| 3-5 pts | 56.9% (2,023) | 54.4% (3,395) |
-| 5+ pts | 62.1% (493) | 55.1% (709) |
+| 0-2 pts | 51.2% (9,406) | 51.0% (15,771) |
+| 2-3 pts | 53.2% (2,505) | 50.6% (4,420) |
+| 3-5 pts | 56.0% (1,711) | 54.3% (3,393) |
+| 5+ pts | 56.8% (324) | 55.2% (707) |
 
 **By season, 3+ point edges at the closing line:** 54.5%, 54.5%, 53.3%,
 51.9%, 57.8% and 56.2% (2021-22 to 2026-27, 260-840 bets each). At the
-opening line: 53.5%, 57.0%, 60.1% and 63.3% (2023-24 on). The edge shows up
+opening line: 52.5%, 55.6%, 58.7% and 60.2% (2023-24 on). The edge shows up
 in 5 of 6 seasons, but it varies a lot, and 2024-25 lost money at the close.
 Opening lines beat closing lines in every season that has both.
 
-**A data fix that lowered these numbers** (December 2026). In the 2021-22 and
-2022-23 seasons, ESPN's "consensus" lines for neutral-site games often have
-the teams swapped: the spread names one favorite and the same provider's
-moneyline the other, and the moneyline matches the results. A swapped line
-looks like a huge model edge that always "wins", so 5+ point edges looked
-like 60% winners instead of 55%. Those games, and any game whose spread and
-moneyline disagree, are now left out of every backtest (about 1,100 games;
-see `lines.clean`). The newer DraftKings and ESPN BET lines had no such
-problems.
+**Data fixes that lowered these numbers** (December 2026). ESPN's historical
+lines often have the teams swapped for neutral-site games. A swapped line
+looks like a huge model edge that always "wins", so these made the model
+look much better than it is:
+
+- *Closing lines, 2021-22 and 2022-23:* the "consensus" spread names one
+  favorite and the same provider's moneyline the other (the moneyline
+  matches the results). 5+ point edges looked like 60% winners instead of 55%.
+- *Opening lines, 2023-24 on:* an opener of +7.5 that closes at -7.5, with
+  Torvik agreeing with the close. 5+ point edges at the opener looked like
+  62% winners instead of 57%.
+
+Now left out of every backtest: games whose spread and moneyline disagree,
+all neutral-site consensus lines, all neutral-site openers, and any opener
+on the other side of zero from the close by more than 6 points (see
+`lines.clean`). A full audit found the rest clean: Torvik's archived
+predictions are genuinely pre-game (each season he misses by more than the
+closing line, and near-exact hits happen at chance rates), moneylines and
+totals have no impossible values, and only 7 games had a box score that
+didn't match the final score (they're left out too).
 
 **By game type, 3+ point edges at the closing line:** regular season 54.3%
 (3,719 bets), neutral-site regular season 57.9% (233), conference tournaments
-52.5% (101), NCAA tournament 50.0% (28). Tournament samples are too small to
+52.5% (101), NCAA tournament 51.7% (29). Tournament samples are too small to
 say whether the model is better or worse there, so `picks` and `matchup`
 mark postseason picks with that warning. In tournament games the model
 misses by about as much as the closing line, as in the regular season.

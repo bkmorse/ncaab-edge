@@ -73,3 +73,15 @@ def test_clean_drops_swapped_and_old_neutral_lines():
     # 2: old consensus source at a neutral site: dropped; 3: modern neutral: kept
     assert [np.isfinite(x) for x in out['spread_close']] == [True, False, False, True]
     assert np.isnan(out['ml_home'][1]) and out['total_close'][1] == 140.0 and n == 2
+
+
+def test_clean_drops_swapped_openers():
+    import numpy as np
+    hl = {'spread_open': [-7.5, 2.0, -6.5, 3.0], 'spread_close': [7.5, -1.0, -8.0, 4.0],
+          'total_open': [np.nan] * 4, 'total_close': [140.0] * 4,
+          'ml_home': [np.nan] * 4, 'ml_away': [np.nan] * 4, 'source': ['DraftKings'] * 4}
+    out, _ = lines.clean(hl, neutral=[False, False, False, True])
+    # 0: flipped sides and moved 15 pts: dropped; 1: crossed zero by a little: kept;
+    # 2: normal move: kept; 3: neutral-site opener: dropped. Closing lines all stay.
+    assert [np.isfinite(x) for x in out['spread_open']] == [False, True, True, False]
+    assert np.isfinite(out['spread_close']).all()
