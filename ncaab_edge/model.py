@@ -167,6 +167,36 @@ def backtest_totals(X, y, meta, open_line, close_line, log=print):
     return out
 
 
+def by_kind(oof, y, kinds, open_line, close_line, log=print, names=None):
+    """Accuracy and 3+ point record per game type (regular season, conference
+    tournament, NCAA tournament...). Returns {kind: {'n', 'mae', 'line_mae',
+    'close': (rate, n), 'open': (rate, n), 'sd'}}."""
+    kinds = np.asarray(kinds)
+    out = {}
+    log('Backtest by game type (3+ point edges; average miss vs the closing line):')
+    for kind in dict.fromkeys(kinds):
+        s = kinds == kind
+        rec = {'n': int(s.sum()), 'mae': float(np.mean(np.abs(oof[s] - y[s]))),
+               'sd': float(np.std(y[s] - oof[s]))}
+        for name, line in (('close', close_line), ('open', open_line)):
+            line = np.asarray(line, dtype=float)
+            ok = s & np.isfinite(line)
+            edge = oof[ok] - line[ok]
+            result = np.sign(edge) * (y[ok] - line[ok])
+            bet = (np.abs(edge) >= 3) & (result != 0)
+            rec[name] = (float(np.mean(result[bet] > 0)) if bet.any() else None, int(bet.sum()))
+            if name == 'close':
+                rec['line_mae'] = float(np.mean(np.abs(line[ok] - y[ok]))) if ok.any() else None
+        out[kind] = rec
+        c, o = rec['close'], rec['open']
+        log('  %-30s %6d games  miss %.2f (line %s)  close %s  open %s' % (
+            (names or {}).get(kind, kind), rec['n'], rec['mae'],
+            '%.2f' % rec['line_mae'] if rec['line_mae'] is not None else '-',
+            '%.1f%% (%d)' % (100 * c[0], c[1]) if c[1] else '-',
+            '%.1f%% (%d)' % (100 * o[0], o[1]) if o[1] else '-'))
+    return out
+
+
 # --------------------------------------------------------------------------
 # Moneylines
 # --------------------------------------------------------------------------

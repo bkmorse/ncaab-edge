@@ -1,10 +1,10 @@
 """Prediction commands: daily, matchup, picks, rankings, tournament, lineup, teams."""
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 
-from . import espn, features, model, odds, settings, slate, torvik, tracking
+from . import bracket, data, espn, features, model, odds, settings, slate, torvik, tracking
 from .market import (SHORT_BOOK, VALUE_EDGE, all_lines, best_line,
                      bet_view, fmt_pct, fmt_price, hist, market_line, stake_for)
 
@@ -304,6 +304,74 @@ def cmd_rankings(args, pred):
 
 
 def cmd_tournament(args, pred):
+    if args.filename:
+        return file_tournament(args, pred)
+    current = data.current_season()
+    season = args.season or current
+    as_of = date.fromisoformat(args.as_of) if args.as_of else None
+    games = bracket.tournament_games(season, as_of)
+    replay = season != current or as_of is not None
+    profiles = profiles_asof(season, as_of) if replay else pred.profiles
+    saved, pred.profiles = pred.profiles, profiles
+    try:
+        br = bracket.build(games, rating=profiles['srs'].to_dict(), semis=args.semis)
+        ids = br.teams()
+        missing = [t for t in ids if t not in profiles.index]
+        if missing:   # e.g. a team that has since left Division I
+            weak = profiles[profiles['srs'] <= profiles['srs'].quantile(0.1)].median()
+            for t in missing:
+                profiles.loc[t] = weak
+            pred.profiles = profiles
+            print('No game data for %s (no longer in Division I?); using a typical '
+                  'bottom-10%% D1 rating.\n' % ', '.join(br.names.get(t, t) for t in missing))
+        m = neutral_matrix(pred, ids, use_availability=not replay)
+    finally:
+        pred.profiles = saved
+    pos = {t: k for k, t in enumerate(ids)}
+    fb = pred.bundle.get('fallback', pred.bundle)
+    sigma = fb.get('tourney_sigma', fb['sigma'])
+    teams, probs = bracket.simulate(br, lambda a, b: m[pos[a], pos[b]], sigma,
+                                    args.num_sims, args.seed)
+    played = len(br.results)
+    print('%d NCAA tournament%s: %d simulations, %d game%s already decided' % (
+        season, ', as of %s' % as_of if as_of else '', args.num_sims, played,
+        '' if played == 1 else 's'))
+    print('Final Four: %s vs %s, %s vs %s%s' % (
+        br.semis[0][0], br.semis[0][1], br.semis[1][0], br.semis[1][1],
+        '' if args.semis or played >= 60 else ' (by the NCAA rule using model ratings; '
+        '--semis to change)'))
+    print('Model: ESPN stats only (no Torvik line exists for future matchups), typical miss '
+          '%.1f pts in past tournament games.%s\n' % (
+              sigma, '' if not replay else ' Ratings as of that date; injuries ignored.'
+              if as_of else ' Ratings from the whole season; injuries ignored.'))
+    region_of = {}
+    for k, r in enumerate(br.regions):
+        for slot in br.slots[16 * k:16 * (k + 1)]:
+            for t in (slot if isinstance(slot, tuple) else (slot,)):
+                region_of[t] = r
+    print('%-4s %-24s %-9s' % ('Seed', 'Team', 'Region') +
+          ''.join('%9s' % r for r in bracket.ROUNDS))
+    order = np.lexsort([-probs[:, k] for k in range(len(bracket.ROUNDS))])
+    for i in order:
+        tid = teams[i]
+        name = pred.name(tid) if tid in pred.teams else br.names.get(tid, tid)
+        print('%-4s %-24s %-9s' % (br.seeds.get(tid, ''), name[:24],
+                                   region_of[tid][:9]) +
+              ''.join('%9s' % (fmt_pct(p) if p > 0 else '-') for p in probs[i]))
+
+
+def profiles_asof(season, as_of):
+    """Team profiles from ``season``'s games before ``as_of`` (all of them if None)."""
+    games = data.load_games([season], date.today() - timedelta(days=1), lambda *a: None)
+    if as_of:
+        games = games[games['date'] < as_of.isoformat()]
+    prof = features.snapshot(features._team_game_rows(games))
+    prof.index = prof.index.astype(str)
+    prof.index.name = 'team_id'
+    return prof
+
+
+def file_tournament(args, pred):
     with open(args.filename) as f:
         lines = [l.strip() for l in f if l.strip()]
     seed_order = [int(s) for s in lines[0].split(';')[1].split(',')]

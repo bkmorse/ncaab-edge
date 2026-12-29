@@ -59,8 +59,15 @@ def main(argv=None):
                    '(repeatable, one per book).')
     r = sub.add_parser('rankings', help='Power rankings for all D1 teams.')
     r.add_argument('--top', type=int, default=25)
-    t = sub.add_parser('tournament', help='Monte Carlo a 64-team bracket CSV.')
-    t.add_argument('filename')
+    t = sub.add_parser('tournament', help='Odds for every NCAA tournament team (the real '
+                       'bracket from ESPN, or a bracket file).')
+    t.add_argument('filename', nargs='?', help='A 64-team bracket file (default: the real '
+                   'bracket from ESPN, once announced)')
+    t.add_argument('--season', type=int, help='Season by ending year, e.g. 2025 for 2024-25')
+    t.add_argument('--as-of', metavar='YYYY-MM-DD', help='Replay from this date: later '
+                   'games count as unplayed and ratings use only earlier games')
+    t.add_argument('--semis', metavar='REGION-REGION', help='Final Four pairing, e.g. '
+                   'East-South (default: from ESPN once set, else the NCAA rule)')
     t.add_argument('-n', '--num-sims', type=int, default=10000)
     t.add_argument('--seed', type=int, default=None)
     pk = sub.add_parser('picks', help='Top N recommended bets for a date.')

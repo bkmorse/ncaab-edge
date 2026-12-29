@@ -12,6 +12,12 @@ Every game gets the same fields, in the model's conventions:
   total_open / total_close: the over/under
   ml_home / ml_away: closing American moneyline prices
 Missing values are NaN. ``source`` says where the numbers came from.
+
+``clean`` removes lines that can't be trusted before they're used: in the
+2022-2023 consensus data, neutral-site games often have the teams swapped
+(the spread names one favorite, the same provider's moneyline the other,
+and the moneyline matches the results), which made the model look far
+better than it is. See ``clean`` for the rules.
 """
 import math
 
@@ -148,3 +154,27 @@ def table(game_ids, cache=True):
     out = {f: [float(v) for v in rows[f]] for f in FIELDS}
     out['source'] = [None if pd.isna(v) else v for v in rows['source']]
     return out
+
+
+OLD_SOURCES = ('consensus', 'teamrankings')   # 2022-2023 summary providers
+
+
+def clean(hl, neutral):
+    """Blank out untrustworthy spreads and moneylines (totals are kept).
+
+    Removed: (1) any game whose spread and moneyline disagree about the
+    favorite (spread of 2.5+), and (2) every neutral-site game from the old
+    consensus sources, where swapped teams were common and can't always be
+    detected. Returns (cleaned copy of hl, number of games blanked).
+    """
+    import numpy as np
+    out = {k: (np.array(v, dtype=float) if k != 'source' else list(v)) for k, v in hl.items()}
+    sp, mh, ma = out['spread_close'], out['ml_home'], out['ml_away']
+    checkable = np.isfinite(sp) & np.isfinite(mh) & np.isfinite(ma) & (np.abs(sp) >= 2.5)
+    inconsistent = checkable & ((sp > 0) != (mh < ma))
+    old = np.array([s in OLD_SOURCES for s in out['source']])
+    drop = inconsistent | (old & np.asarray(neutral, dtype=bool))
+    n = int((drop & (np.isfinite(sp) | np.isfinite(mh))).sum())
+    for f in ('spread_open', 'spread_close', 'ml_home', 'ml_away'):
+        out[f][drop] = np.nan
+    return out, n

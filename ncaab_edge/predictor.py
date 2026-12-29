@@ -82,8 +82,9 @@ def update(log=print):
     X_pregame = pd.concat([X, pregame, rest], axis=1)
     X = pd.concat([X, avail, rest], axis=1)
     log('Reading historical betting lines...')
-    hl = {k: np.asarray(v, dtype=float) if k != 'source' else v
-          for k, v in lines.table(meta['game_id']).items()}
+    hl, dropped = lines.clean(lines.table(meta['game_id']), meta['neutral'].values)
+    log('  Left out %d games whose lines look swapped or unreliable (see lines.clean).'
+        % dropped)
     for s_ in seasons:
         sel = (meta['season'] == s_).values
         log('  %d season: %d games, closing spread for %d, total %d, moneyline %d' % (
@@ -94,7 +95,13 @@ def update(log=print):
     fallback = model.train(X, y, meta, log)
     fallback['ats'] = model.backtest_ats(X, X_pregame, y, meta, hl['spread_open'],
                                          hl['spread_close'], log)
-    fallback['ml'] = _moneyline(fallback['ats'].pop('oof'), y, hl, log)
+    kinds = data.event_kinds(games).reindex(meta['game_id']).fillna('regular').values
+    fb_oof = fallback['ats'].pop('oof')
+    fallback['ml'] = _moneyline(fb_oof, y, hl, log)
+    # Bracket simulations use this model (hypothetical matchups have no Torvik
+    # line), so measure its typical miss in neutral-site postseason games.
+    post = np.isin(kinds, ['conf', 'ncaa'])
+    fallback['tourney_sigma'] = float(np.sqrt(np.mean((fb_oof[post] - y[post]) ** 2)))
 
     log('\n[Main model: ESPN stats + Bart Torvik\'s pre-game prediction]')
     tv = torvik.game_feature(games, espn.d1_teams())
@@ -107,7 +114,10 @@ def update(log=print):
     bundle = model.train(X, y, meta, log)
     bundle['ats'] = model.backtest_ats(X, X_pregame, y, meta, hl['spread_open'],
                                        hl['spread_close'], log)
-    bundle['ml'] = _moneyline(bundle['ats'].pop('oof'), y, hl, log)
+    oof = bundle['ats'].pop('oof')
+    bundle['ml'] = _moneyline(oof, y, hl, log)
+    bundle['by_kind'] = model.by_kind(oof, y, kinds, hl['spread_open'], hl['spread_close'],
+                                      log, data.KIND_NAME)
     bundle['fallback'] = fallback
     bundle['totals'] = _totals(Xt, meta, tv_total, hl, log)
     bundle['seasons'] = seasons

@@ -11,7 +11,7 @@ results on a local dashboard.
 Inspired by [roclark/clarktech-ncaab-predictor](https://github.com/roclark/clarktech-ncaab-predictor).
 
 > **A betting tool, not a sure thing.** Over six seasons of backtests, picks
-> with a 3+ point edge won about 56% against the closing line, and one season
+> with a 3+ point edge won about 54.5% against the closing line, and one season
 > of the six came in below break-even. You need 52.4% to break even at -110,
 > so even good picks lose about 4 times in 10. Bet small and track results.
 
@@ -90,7 +90,9 @@ ncaab daily --value               # only games where model and line differ by 3+
 ncaab matchup fsu syracuse        # one game: verdict first, then prediction, lines, players
 ncaab matchup duke unc --neutral  # hypothetical neutral-site game
 ncaab rankings --top 25           # power rankings (full-strength rosters)
-ncaab tournament example-bracket.csv -n 20000   # simulate a 64-team bracket (see example-bracket.csv)
+ncaab tournament                  # every team's odds in this season's NCAA tournament (from ESPN)
+ncaab tournament --season 2025 --as-of 2025-03-18   # replay a past tournament from a date
+ncaab tournament example-bracket.csv -n 20000   # simulate your own 64-team bracket file
 ncaab lineup syracuse             # a team's top-3 players and who's assumed out
 ncaab teams carolina              # look up team names
 ```
@@ -112,6 +114,27 @@ Both work with any command and can be repeated. Partial names work.
 ```
 ncaab matchup fsu syracuse --line "FanDuel: FSU +3" --line "BetOnline: SYR -2"
 ```
+
+### March
+
+```
+ncaab tournament                  # once the field is announced (Selection Sunday)
+ncaab tournament --semis East-South   # set the Final Four pairing if it's not on ESPN yet
+ncaab tournament --season 2025 --as-of 2025-03-27   # replay 2025 from the Sweet 16
+```
+
+`tournament` with no file reads the real bracket from ESPN: seeds, regions,
+the First Four, and every game already played, which it keeps as played. It
+then simulates the rest 10,000 times and shows each team's chance of reaching
+each round. The Final Four pairing comes from ESPN once the semifinals are
+set; before that it uses the NCAA's rule (the best No. 1 seed's region plays
+the weakest No. 1 seed's region, judged by the model's ratings).
+
+Future matchups have no Torvik line, so the simulation uses the ESPN-only
+model, with the spread of results it showed in past tournament games (it
+misses by about 11 points). The model has no proven betting edge in
+tournament games (see [How good is it?](#how-good-is-it)), so tournament picks
+come with a warning.
 
 ### Bet sizing
 
@@ -264,25 +287,40 @@ prediction uses only information available before tip-off.
 |---|---|
 | Torvik alone | 8.95 |
 | **Combined model (what the tool uses)** | **8.85** |
-| Closing line | 8.79 |
+| Closing line | 8.76 |
 
 **Spreads: win rate betting the model's side** (break-even 52.4% at -110;
 opening lines only exist from 2023-24 on):
 
 | Model vs line | At the opening line | At the closing line |
 |---|---|---|
-| 0-2 pts | 51.4% (10,680) | 51.2% (16,396) |
-| 2-3 pts | 53.2% (2,854) | 50.4% (4,609) |
-| 3-5 pts | 56.9% (2,023) | 54.7% (3,557) |
-| 5+ pts | 62.1% (493) | 60.3% (860) |
+| 0-2 pts | 51.4% (10,680) | 51.1% (15,779) |
+| 2-3 pts | 53.2% (2,854) | 50.5% (4,415) |
+| 3-5 pts | 56.9% (2,023) | 54.4% (3,395) |
+| 5+ pts | 62.1% (493) | 55.1% (709) |
 
-**By season, 3+ point edges at the closing line:** 57.7%, 57.7%, 53.3%,
-51.9%, 57.8% and 56.2% (2021-22 to 2026-27, 260-900 bets each). At the
+**By season, 3+ point edges at the closing line:** 54.5%, 54.5%, 53.3%,
+51.9%, 57.8% and 56.2% (2021-22 to 2026-27, 260-840 bets each). At the
 opening line: 53.5%, 57.0%, 60.1% and 63.3% (2023-24 on). The edge shows up
 in 5 of 6 seasons, but it varies a lot, and 2024-25 lost money at the close.
 Opening lines beat closing lines in every season that has both.
-The two oldest seasons use consensus lines, which may be softer than a true
-close, so their numbers may flatter the model.
+
+**A data fix that lowered these numbers** (December 2026). In the 2021-22 and
+2022-23 seasons, ESPN's "consensus" lines for neutral-site games often have
+the teams swapped: the spread names one favorite and the same provider's
+moneyline the other, and the moneyline matches the results. A swapped line
+looks like a huge model edge that always "wins", so 5+ point edges looked
+like 60% winners instead of 55%. Those games, and any game whose spread and
+moneyline disagree, are now left out of every backtest (about 1,100 games;
+see `lines.clean`). The newer DraftKings and ESPN BET lines had no such
+problems.
+
+**By game type, 3+ point edges at the closing line:** regular season 54.3%
+(3,719 bets), neutral-site regular season 57.9% (233), conference tournaments
+52.5% (101), NCAA tournament 50.0% (28). Tournament samples are too small to
+say whether the model is better or worse there, so `picks` and `matchup`
+mark postseason picks with that warning. In tournament games the model
+misses by about as much as the closing line, as in the regular season.
 
 **Totals: no edge.** Against closing totals the model's side won 50-51% at
 every edge size, and it misses by 13.1 points on average versus 12.9 for the
@@ -297,8 +335,9 @@ expected return made roughly +1% to +5% per bet, depending on the blend
 weight. But the result for each EV range swings with tiny changes to the
 model: moving the weight from 0.25 to 0.30 turned the 3-6% range from +5.0%
 to -2.8%. So a moneyline pick is judged by the pooled record of every
-backtest bet with an estimated 3%+ return, currently +0.9% per bet over 2,277
-bets, and needs that to be positive over at least 300 bets. Treat moneyline
+backtest bet with an estimated 3%+ return, currently +4.7% per bet over 1,394
+bets (it was +0.9% before the data fix above), and needs that to be positive
+over at least 300 bets. Treat moneyline
 picks as weaker than spread picks. These are mostly underdogs, so results
 swing a lot.
 
@@ -356,6 +395,7 @@ stats and Torvik already capture most of it.
 |---|---|
 | `cli.py` | Command-line options, `alert` setup; dispatches to the command modules |
 | `cmd_predict.py` | `daily`, `picks`, `record`, `bankroll`, `rankings`, `tournament`, `lineup`, `teams` |
+| `bracket.py` | The NCAA bracket from ESPN (seeds, First Four, results so far) and its simulation |
 | `cmd_matchup.py` | `matchup`: verdict, prediction, lines by book, bets, players, stats |
 | `cmd_bets.py` | `bet`, `parlay`, `bets` |
 | `predictor.py` | Training (`update`), the `Predictor` class, team-name lookup |
@@ -402,8 +442,8 @@ GitHub Actions runs both on every push, on Python 3.10-3.14
   correct/missed tally looks better than a real forecast would have.
 - **Unofficial data sources.** ESPN's API and Torvik's files are free and
   undocumented, so either can change without notice.
-- **Not included yet:** conference standings, conference tournament and
-  field-of-68 projections.
+- **Not included yet:** conference standings, conference tournament brackets
+  and bracket projections before Selection Sunday.
 - Bet responsibly, and only where sports betting is legal for you.
 
 ## License

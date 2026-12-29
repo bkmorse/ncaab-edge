@@ -8,7 +8,7 @@ from datetime import date
 
 import numpy as np
 
-from . import espn, odds, torvik, tracking
+from . import data, espn, odds, torvik, tracking
 from .market import (all_lines, all_moneylines, all_totals, best_line, best_moneyline,
                      best_total, bet_view, market_line, stake_for)
 
@@ -122,7 +122,22 @@ def _spread_flags(pred, g):
                      else 'Torvik disagrees (alone he\'d take the other side)')
     if abs(best['line']) >= 20:
         flags.append('big spread: backtests are thinner and noisier here')
+    post = postseason_flag(pred, g)
+    if post:
+        flags.append(post)
     return flags, major
+
+
+def postseason_flag(pred, g):
+    """A caution for tournament games, where the backtest has few bets."""
+    event = g.get('event')
+    kind = data.event_kind(event) if event else None
+    if kind not in ('conf', 'ncaa', 'other_post'):
+        return None
+    rec = (pred.bundle.get('by_kind') or {}).get(kind, {}).get('close', (None, 0))
+    return '%s: only %d backtest bets with a 3+ pt edge at closing lines (%s), too few to ' \
+        'confirm an edge' % (data.KIND_NAME[kind], rec[1],
+                             '%.0f%% won' % (100 * rec[0]) if rec[1] else 'none')
 
 
 def qualifies(g, market, min_spread=MIN_SPREAD_EDGE, min_total=MIN_TOTAL_EDGE,
@@ -175,6 +190,9 @@ def candidates(pred, games, sizing, markets=DEFAULT_MARKETS,
             team = g['hname'] if b['side'] == 'home' else g['aname']
             flags = ['backtest: %+.1f%% per bet on %d moneyline bets with estimated EV 3%%+'
                      % (100 * b['hist_roi'], b['hist_n'])]
+            post = postseason_flag(pred, g)
+            if post:
+                flags.append(post)
             per_game.append({
                 'market': 'ml', 'label': '%s ML' % team, 'bet': '%s ML' % team,
                 'price': b['price'], 'book': b['book'], 'ev': b['ev'], 'prob': b['prob'],

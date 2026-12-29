@@ -176,3 +176,45 @@ def load_players(games, log=print):
         existing = pd.concat([existing, pd.DataFrame(rows)], ignore_index=True)
         existing.to_csv(path, index=False)
     return existing
+
+
+# --------------------------------------------------------------------------
+# Game types (regular season, conference tournament, NCAA tournament, ...)
+# --------------------------------------------------------------------------
+NCAA_TOURNAMENT_ID = 22     # ESPN's id for the men's NCAA tournament
+KINDS = ['regular', 'neutral_reg', 'conf', 'ncaa', 'other_post']
+KIND_NAME = {'regular': 'Regular season, home/away', 'neutral_reg': 'Regular season, neutral site',
+             'conf': 'Conference tournaments', 'ncaa': 'NCAA tournament',
+             'other_post': 'NIT and other postseason'}
+
+
+def event_kind(event):
+    """One of KINDS for an ESPN scoreboard event."""
+    comp = event['competitions'][0]
+    if comp.get('tournamentId') == NCAA_TOURNAMENT_ID:
+        return 'ncaa'
+    if event.get('season', {}).get('type') == 3:
+        return 'other_post'
+    month = event.get('date', '')[5:7]
+    if (comp.get('type') or {}).get('abbreviation') == 'TRNMNT' and month in ('02', '03'):
+        return 'conf'
+    return 'neutral_reg' if comp.get('neutralSite') else 'regular'
+
+
+def event_kinds(games):
+    """Series game_id -> kind, cached in data/events.csv (from the scoreboards,
+    which are already on disk for past dates)."""
+    path = DATA_DIR / 'events.csv'
+    known = pd.read_csv(path, dtype=str).set_index('game_id')['kind'] if path.exists() \
+        else pd.Series(dtype=str)
+    missing = games[~games['game_id'].isin(known.index)]
+    if len(missing):
+        add = {}
+        for day in sorted(set(missing['date'])):
+            for ev in espn.scoreboard(date.fromisoformat(day)):
+                add[ev['id']] = event_kind(ev)
+        known = pd.concat([known, pd.Series(add, dtype=str)])
+        known = known[~known.index.duplicated()]
+        DATA_DIR.mkdir(exist_ok=True)
+        known.rename_axis('game_id').rename('kind').to_csv(path)
+    return known.reindex(games['game_id']).fillna('regular')

@@ -60,3 +60,16 @@ def test_table_caches_finished_games(monkeypatch):
     assert lines.table(['a', 'bb'])['spread_close'] == [1.0, 2.0]
     assert lines.table(['bb', 'ccc', 'a'])['spread_close'] == [2.0, 3.0, 1.0]
     assert calls == ['a', 'bb', 'ccc']          # each game looked up once
+
+
+def test_clean_drops_swapped_and_old_neutral_lines():
+    import numpy as np
+    hl = {'spread_open': [np.nan] * 4, 'spread_close': [12.0, -12.0, 5.0, 5.0],
+          'total_open': [np.nan] * 4, 'total_close': [140.0] * 4,
+          'ml_home': [-700, -700, -200, -200], 'ml_away': [500, 500, 170, 170],
+          'source': ['consensus', 'DraftKings', 'consensus', 'DraftKings']}
+    out, n = lines.clean(hl, neutral=[False, False, True, True])
+    # 0: consistent; 1: spread says away favored, moneyline says home: dropped;
+    # 2: old consensus source at a neutral site: dropped; 3: modern neutral: kept
+    assert [np.isfinite(x) for x in out['spread_close']] == [True, False, False, True]
+    assert np.isnan(out['ml_home'][1]) and out['total_close'][1] == 140.0 and n == 2
