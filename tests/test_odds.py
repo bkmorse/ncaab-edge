@@ -102,3 +102,47 @@ def test_global_options_work_after_the_command(monkeypatch):
     assert seen == {'auto_update': False, 'out': ['A', 'B'], 'back': ['C']}
     cli.main(['lineup', 'fsu'])
     assert seen == {'auto_update': True, 'out': [], 'back': []}
+
+
+def test_past_scoreboard_refetched_until_all_games_final(tmp_path, monkeypatch):
+    import json
+    import os
+    import time
+    from datetime import date
+    from ncaab_edge import espn
+    monkeypatch.setattr(espn, 'CACHE_DIR', tmp_path)
+    day = date(2026, 12, 29)
+    url = '%s/scoreboard?dates=20261229&groups=%d&limit=500' % (espn.BASE, espn.D1_GROUP)
+    live = {'events': [{'id': '1', 'status': {'type': {'completed': False, 'state': 'in'}}}]}
+    espn._cache_path(url).write_text(json.dumps(live))
+    old = time.time() - 3600
+    os.utime(espn._cache_path(url), (old, old))
+    final = {'events': [{'id': '1', 'status': {'type': {'completed': True, 'state': 'post'}}}]}
+    calls = []
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            calls.append(1)
+            return final
+
+    monkeypatch.setattr(espn._session, 'get', lambda url, timeout: R())
+    assert espn.scoreboard(day)[0]['status']['type']['completed']
+    assert espn.scoreboard(day)[0]['status']['type']['completed'] and len(calls) == 1
+
+
+def test_torvik_uses_saved_copy_when_site_fails(tmp_path, monkeypatch, capsys):
+    import json
+    from ncaab_edge import espn, torvik
+    monkeypatch.setattr(espn, 'CACHE_DIR', tmp_path)
+    monkeypatch.setattr(torvik, 'stale_note', None)
+    espn._cache_path(torvik.URL % 2027).write_text(json.dumps([['row']]))
+
+    def down(url, ttl=None, retries=4):
+        raise RuntimeError('ESPN request failed: %s' % url)
+
+    monkeypatch.setattr(espn, 'get', down)
+    monkeypatch.setattr(torvik, 'espn_season', lambda today=None: 2027)
+    assert torvik._schedule(2027) == [['row']]
+    assert torvik.stale_note and "couldn't reach barttorvik.com" in capsys.readouterr().err

@@ -57,13 +57,26 @@ def d1_teams():
 
 
 def scoreboard(day, ttl=SHORT_TTL):
-    """All D1 games on a date. Past dates are cached forever; others for
-    ``ttl`` seconds."""
+    """All D1 games on a date. Others are cached for ``ttl`` seconds; a past
+    date is cached forever once every game on it is settled (a copy saved while
+    games were still on, e.g. the night of, is fetched again)."""
     url = '%s/scoreboard?dates=%s&groups=%d&limit=500' % (
         BASE, day.strftime('%Y%m%d'), D1_GROUP)
-    ttl = None if day < date.today() else ttl
-    data = get(url, ttl=ttl)
+    if day < date.today():
+        data = get(url, ttl=None)
+        if data and not all(_settled(e) for e in data.get('events', [])):
+            data = get(url, ttl=SHORT_TTL if _cache_path(url).stat().st_mtime >
+                       time.time() - SHORT_TTL else 0)
+    else:
+        data = get(url, ttl=ttl)
     return data.get('events', []) if data else []
+
+
+def _settled(event):
+    """Final, or never going to be played (postponed, canceled, forfeited)."""
+    t = event.get('status', {}).get('type', {})
+    return bool(t.get('completed')) or t.get('state') == 'post' or t.get('name') in (
+        'STATUS_POSTPONED', 'STATUS_CANCELED', 'STATUS_FORFEIT', 'STATUS_ABANDONED')
 
 
 def summary(event_id):

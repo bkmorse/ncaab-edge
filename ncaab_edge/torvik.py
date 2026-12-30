@@ -14,6 +14,7 @@ most every 6 hours, past seasons once.
 import difflib
 import json
 import re
+import sys
 from datetime import date, datetime
 
 import numpy as np
@@ -33,9 +34,27 @@ def _norm(name):
     return re.sub(r'[^a-z0-9]+', ' ', n).strip()
 
 
+stale_note = None   # set when barttorvik.com can't be reached and an older copy is used
+
+
 def _schedule(season):
+    """Torvik's season file. If his site can't be reached (down, or refusing
+    requests), the last saved copy is used, with a warning, rather than
+    failing: it still has his predictions for upcoming games as of that copy."""
+    global stale_note
     current = season >= espn_season()
-    return espn.get(URL % season, ttl=6 * 3600 if current else None) or []
+    try:
+        return espn.get(URL % season, ttl=6 * 3600 if current else None, retries=2) or []
+    except RuntimeError:
+        path = espn._cache_path(URL % season)
+        if not path.exists():
+            raise
+        when = datetime.fromtimestamp(path.stat().st_mtime).strftime('%b %d %I:%M %p')
+        if stale_note is None:
+            print('Warning: couldn\'t reach barttorvik.com; using Torvik\'s predictions saved %s.'
+                  % when, file=sys.stderr)
+        stale_note = when
+        return json.loads(path.read_text()) or []
 
 
 def espn_season(today=None):
