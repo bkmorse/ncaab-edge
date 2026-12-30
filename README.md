@@ -277,10 +277,13 @@ ncaab picks --refresh-odds        # fetch fresh FanDuel/BetOnline odds (3 credit
    before. Back-to-backs are about 4% of games, mostly early-season events and
    conference tournaments, and the team playing its second game in two days
    does worse than its ratings say.
-5. **Bart Torvik.** Torvik's pre-game prediction for each game, from the free
+5. **Bart Torvik and ESPN BPI.** Torvik's pre-game prediction for each game, from the free
    `<season>_super_sked.json` on barttorvik.com, is an input to the model.
    Finished games use only his *archived pre-game* prediction. The file's other
    prediction uses later results, so it's used only for games not yet played.
+   ESPN's BPI predicted margin comes from ESPN's core API, which keeps each
+   game's pre-game number (kept in data/bpi.csv so retrains only download new
+   games). Where BPI is missing, Torvik's number stands in.
 6. **Model.** Ridge regression, a random forest and gradient boosting are
    scored on the most recent 20% of games, and the best one is refit on all of
    them. Ridge has won each time. Games without a Torvik prediction, such as
@@ -290,7 +293,7 @@ ncaab picks --refresh-odds        # fetch fresh FanDuel/BetOnline odds (3 credit
    pace and adjusted offense and defense, plus Torvik's projected score.
 8. **Moneylines.** The win probability comes from the predicted margin, then
    is blended with the market's no-vig probability. The backtest picks how
-   much to trust the model: about 25-30% model, the rest market. The model alone is too
+   much to trust the model: about 35% model, the rest market. The model alone is too
    confident to bet at face value.
 9. **Betting.** Every retrain backtests all three markets against six seasons
    of lines, by edge size. `picks`, `daily` and `matchup` use those win
@@ -313,7 +316,8 @@ prediction uses only information available before tip-off.
 | | Avg miss |
 |---|---|
 | Torvik alone | 8.95 |
-| **Combined model (what the tool uses)** | **8.85** |
+| ESPN BPI alone | 9.02 |
+| **Combined model (what the tool uses)** | **8.82** |
 | Closing line | 8.76 |
 
 **Spreads: win rate betting the model's side** (break-even 52.4% at -110;
@@ -321,16 +325,23 @@ opening lines only exist from 2023-24 on):
 
 | Model vs line | At the opening line | At the closing line |
 |---|---|---|
-| 0-2 pts | 51.2% (9,406) | 51.0% (15,771) |
-| 2-3 pts | 53.2% (2,505) | 50.6% (4,420) |
-| 3-5 pts | 56.0% (1,711) | 54.3% (3,393) |
-| 5+ pts | 56.8% (324) | 55.2% (707) |
+| 0-2 pts | 51.6% (9,924) | 50.6% (16,819) |
+| 2-3 pts | 54.5% (2,338) | 52.4% (4,116) |
+| 3-5 pts | 58.4% (1,458) | 55.6% (2,876) |
+| 5+ pts | 54.4% (226) | 53.1% (480) |
 
-**By season, 3+ point edges at the closing line:** 54.5%, 54.5%, 53.3%,
-51.9%, 57.8% and 56.2% (2021-22 to 2026-27, 260-840 bets each). At the
-opening line: 52.5%, 55.6%, 58.7% and 60.2% (2023-24 on). The edge shows up
-in 5 of 6 seasons, but it varies a lot, and 2024-25 lost money at the close.
-Opening lines beat closing lines in every season that has both.
+**By season, 3+ point edges at the closing line:** 53.8%, 54.6%, 55.4%,
+53.1%, 58.9% and 58.3% (2021-22 to 2026-27, 200-740 bets each). At the
+opening line: 56.1%, 58.6%, 57.5% and 60.9% (2023-24 on). The edge shows up
+in every season, but it varies a lot. Opening lines beat closing lines in
+every season that has both.
+
+**Adding ESPN's BPI** (December 2026) cut the average miss from 8.85 to 8.82
+points, better in all six seasons and most in November and December. 3+ point
+edges at the close went from 54.5% (4,104 bets) to 55.3% (3,356): fewer
+bets, more of them winners. 5+ point edges did worse (55.1% to 53.1%), and
+the betting gain is not yet statistically clear (about a 2-in-3 chance it's
+real), so the picks log is the judge.
 
 **Data fixes that lowered these numbers** (December 2026). ESPN's historical
 lines often have the teams swapped for neutral-site games. A swapped line
@@ -353,9 +364,9 @@ closing line, and near-exact hits happen at chance rates), moneylines and
 totals have no impossible values, and only 7 games had a box score that
 didn't match the final score (they're left out too).
 
-**By game type, 3+ point edges at the closing line:** regular season 54.3%
-(3,719 bets), neutral-site regular season 57.9% (233), conference tournaments
-52.5% (101), NCAA tournament 51.7% (29). Tournament samples are too small to
+**By game type, 3+ point edges at the closing line:** regular season 55.2%
+(3,026 bets), neutral-site regular season 57.1% (191), conference tournaments
+49.4% (87), NCAA tournament 58.6% (29). Tournament samples are too small to
 say whether the model is better or worse there, so `picks` and `matchup`
 mark postseason picks with that warning. In tournament games the model
 misses by about as much as the closing line, as in the regular season.
@@ -373,9 +384,11 @@ expected return made roughly +1% to +5% per bet, depending on the blend
 weight. But the result for each EV range swings with tiny changes to the
 model: moving the weight from 0.25 to 0.30 turned the 3-6% range from +5.0%
 to -2.8%. So a moneyline pick is judged by the pooled record of every
-backtest bet with an estimated 3%+ return, currently +4.7% per bet over 1,394
-bets (it was +0.9% before the data fix above), and needs that to be positive
-over at least 300 bets. Treat moneyline
+backtest bet with an estimated 3%+ return, currently +2.4% per bet over 2,385
+bets, and needs that to be positive over at least 300 bets. (It was +4.7%
+over 1,388 before BPI: the sharper model earns more trust in the blend, so
+it finds more bets, each worth a little less. Total backtest profit is about
+the same.) Treat moneyline
 picks as weaker than spread picks. These are mostly underdogs, so results
 swing a lot.
 
@@ -451,6 +464,7 @@ stats and Torvik already capture most of it.
 | `schedule.py` | Rest between games |
 | `model.py` | Model selection, training and the betting-line backtest |
 | `torvik.py` | Bart Torvik predictions and team-name matching |
+| `bpi.py` | ESPN BPI game predictions (archived for training, live for picks) |
 | `odds.py` | The Odds API client with the credit budget |
 | `bets.py` | Bet log storage and settlement |
 | `data.py`, `espn.py` | ESPN game and player data, with an on-disk cache |

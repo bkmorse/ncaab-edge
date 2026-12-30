@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from . import availability, data, espn, features, lines, model, schedule, torvik
+from . import availability, bpi, data, espn, features, lines, model, schedule, torvik
 from .paths import LAST_GAMES_PATH, PROFILES_PATH, ROTATION_PATH
 
 
@@ -103,7 +103,7 @@ def update(log=print):
     post = np.isin(kinds, ['conf', 'ncaa'])
     fallback['tourney_sigma'] = float(np.sqrt(np.mean((fb_oof[post] - y[post]) ** 2)))
 
-    log('\n[Main model: ESPN stats + Bart Torvik\'s pre-game prediction]')
+    log('\n[Main model: ESPN stats + Bart Torvik\'s and ESPN BPI\'s pre-game predictions]')
     tv = torvik.game_feature(games, espn.d1_teams())
     tv_total = pd.Series(torvik.game_feature.totals.values, index=games['game_id']) \
         .reindex(meta['game_id']).values.astype(float)
@@ -111,6 +111,8 @@ def update(log=print):
     log('Torvik predictions matched for %d of %d training games.'
         % (np.isfinite(tv).sum(), len(tv)))
     X['torvik'] = X_pregame['torvik'] = np.nan_to_num(tv)
+    bp = bpi.history(meta.assign(home_id=teams['home_id'].astype(str).values), log)
+    X['bpi'] = X_pregame['bpi'] = np.nan_to_num(bpi.fill(bp, tv))
     bundle = model.train(X, y, meta, log)
     bundle['ats'] = model.backtest_ats(X, X_pregame, y, meta, hl['spread_open'],
                                        hl['spread_close'], log)
@@ -236,12 +238,14 @@ class Predictor:
                                  [by_team[t] for t in away_ids])
 
     def predict(self, home_ids, away_ids, neutral, use_availability=True,
-                torvik_margin=None, day=None):
+                torvik_margin=None, day=None, bpi_margin=None):
         """Predicted home margins and home win probabilities.
 
         torvik_margin: Torvik's predicted home margin per game (NaN/None where
         unavailable). Games with one use the main model, others the fallback.
         day: the game date, for rest between games (None = assume equal rest).
+        bpi_margin: ESPN BPI's predicted home margin per game, for the main
+        model (Torvik's number stands in where it's missing).
         """
         h = self.profiles.loc[list(home_ids)]
         a = self.profiles.loc[list(away_ids)]
@@ -263,7 +267,9 @@ class Predictor:
             Xf = X[fb['features']].fillna(0)[~self.used_torvik]
             spread[~self.used_torvik] = fb['model'].predict(Xf)
         if self.used_torvik.any():
-            Xm = X.assign(torvik=np.nan_to_num(tv))[self.bundle['features']].fillna(0)
+            b = tv if bpi_margin is None else bpi.fill(bpi_margin, tv)
+            Xm = X.assign(torvik=np.nan_to_num(tv), bpi=np.nan_to_num(b))
+            Xm = Xm[self.bundle['features']].fillna(0)
             spread[self.used_torvik] = self.bundle['model'].predict(Xm[self.used_torvik])
             sigma[self.used_torvik] = self.bundle['sigma']
         return spread, norm.cdf(spread / sigma)

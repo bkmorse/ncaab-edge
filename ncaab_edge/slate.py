@@ -8,7 +8,7 @@ from datetime import date
 
 import numpy as np
 
-from . import data, espn, odds, torvik, tracking
+from . import bpi, data, espn, odds, torvik, tracking
 from .market import (all_lines, all_moneylines, all_totals, best_line, best_moneyline,
                      best_total, bet_view, market_line, stake_for)
 
@@ -58,10 +58,12 @@ def evaluate(pred, day, log=True, fetch_odds=True, quiet=False):
     tt = np.array([tt_map.get(e['id'], np.nan) for e in events], dtype=float)
     home, away = [r[2] for r in rows], [r[3] for r in rows]
     neutral = [bool(r[1].get('neutralSite')) for r in rows]
-    margins, probs = pred.predict(home, away, neutral, torvik_margin=tv, day=day)
+    bpi_map = bpi.upcoming(events)
+    bp = np.array([bpi_map.get(e['id'], np.nan) for e in events], dtype=float)
+    margins, probs = pred.predict(home, away, neutral, torvik_margin=tv, day=day, bpi_margin=bp)
     used_tv = pred.used_torvik.copy()
     healthy, _ = pred.predict(home, away, neutral, use_availability=False,
-                              torvik_margin=tv, day=day)
+                              torvik_margin=tv, day=day, bpi_margin=bp)
     totals, used_tt = pred.predict_total(home, away, neutral, torvik_total=tt)
 
     out = []

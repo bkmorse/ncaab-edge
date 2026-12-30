@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 import numpy as np
 
-from . import (bracket, data, espn, features, model, odds, picklog, settings, slate, torvik,
+from . import (bpi, bracket, data, espn, features, model, odds, picklog, settings, slate, torvik,
                tracking)
 from .market import (SHORT_BOOK, VALUE_EDGE, all_lines, best_line,
                      bet_view, fmt_pct, fmt_price, hist, market_line, stake_for)
@@ -34,9 +34,11 @@ def cmd_daily(args, pred):
         slate.evaluate(pred, day)  # saves upcoming games to the prediction log
     tv_map = torvik.upcoming(day, [r[0] for r in rows], pred.teams)
     tv = [tv_map.get(r[0]['id'], np.nan) for r in rows]
+    bpi_map = bpi.upcoming([r[0] for r in rows]) if day >= date.today() else {}
     spreads, probs = pred.predict([r[4] for r in rows], [r[5] for r in rows],
                                   [bool(r[1].get('neutralSite')) for r in rows],
-                                  torvik_margin=tv, day=day)
+                                  torvik_margin=tv, day=day,
+                                  bpi_margin=[bpi_map.get(r[0]['id'], np.nan) for r in rows])
     used_tv = pred.used_torvik.copy()
     book_odds = odds.lines([day]) if day >= date.today() else {}
     print('Predictions for %s  (model: %s, trained through %s)\n'

@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 import numpy as np
 
-from . import bets, espn, odds, torvik
+from . import bets, bpi, espn, odds, torvik
 from .market import fmt_price
 
 
@@ -66,7 +66,9 @@ def resolve_bet(pred, text, vs=None, on=None):
     elif hid in pred.profiles.index and aid in pred.profiles.index:
         tv = torvik.upcoming(day, [event], pred.teams).get(event['id'], np.nan)
         tv_total = torvik.upcoming.totals.get(event['id'], np.nan)
-        sp, _ = pred.predict([hid], [aid], [neutral], torvik_margin=[tv], day=day)
+        bp = bpi.upcoming([event]).get(event['id'], np.nan)
+        sp, _ = pred.predict([hid], [aid], [neutral], torvik_margin=[tv], day=day,
+                             bpi_margin=[bp])
         margin = sp[0] if team_home else -sp[0]
         leg.update(model_margin='%.1f' % margin,
                    model='espn+torvik' if pred.used_torvik[0] else 'espn')

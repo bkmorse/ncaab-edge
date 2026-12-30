@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 
 import numpy as np
 
-from . import espn, odds, settings, slate, torvik
+from . import bpi, espn, odds, settings, slate, torvik
 from .market import (all_lines, all_moneylines, all_totals, best_line, best_moneyline,
                      bet_view, fmt_line, fmt_price, hist, market_line, parse_line)
 
@@ -85,14 +85,16 @@ def cmd_matchup(args, pred):
     hid, aid = pred.resolve(args.home), pred.resolve(args.away)
     found = find_game(hid, aid)
     day, event = found if found else (None, None)
-    tv = tt = np.nan
+    tv = tt = bp = np.nan
     if event:
         tv = torvik.upcoming(day, [event], pred.teams).get(event['id'], np.nan)
+        bp = bpi.upcoming([event]).get(event['id'], np.nan)
         tt = torvik.upcoming.totals.get(event['id'], np.nan)
         args.neutral = args.neutral or bool(event['competitions'][0].get('neutralSite'))
     full, _ = pred.predict([hid], [aid], [args.neutral], use_availability=False,
-                           torvik_margin=[tv], day=day)
-    spread, prob = pred.predict([hid], [aid], [args.neutral], torvik_margin=[tv], day=day)
+                           torvik_margin=[tv], day=day, bpi_margin=[bp])
+    spread, prob = pred.predict([hid], [aid], [args.neutral], torvik_margin=[tv], day=day,
+                                bpi_margin=[bp])
     spread, prob = float(spread[0]), float(prob[0])
     used_tv = bool(pred.used_torvik[0])
     pred.cur_ats = pred.ats_bundle(0)
@@ -102,6 +104,7 @@ def cmd_matchup(args, pred):
 
     g = {'hid': hid, 'aid': aid, 'hname': hname, 'aname': aname, 'margin': spread,
          'win_prob': prob, 'healthy_margin': float(full[0]), 'torvik': float(tv),
+         'bpi': float(bp),
          'model': 'ESPN+Torvik' if used_tv else 'ESPN only', 'day': day,
          'spread': None, 'ml': None, 'total_pick': None}
     mk = book_lines = None
@@ -206,6 +209,8 @@ def print_prediction(g, total, tt):
                                             abs(g['torvik'])))
     else:
         row('Model', 'ESPN stats only (no Torvik prediction for this game)')
+    if np.isfinite(g.get('bpi', np.nan)):
+        row('ESPN BPI alone', '%s by %.1f' % (hname if g['bpi'] >= 0 else aname, abs(g['bpi'])))
     shift = g['healthy_margin'] - m
     if abs(shift) > 0.05:
         h = g['healthy_margin']
