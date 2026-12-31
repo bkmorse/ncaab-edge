@@ -480,7 +480,7 @@ function render(D) {
     $('bets').replaceChildren(el('div', {class: 'empty'}, 'No bets logged yet. Log one with ncaab bet.'));
   } else {
     table($('bets'), [{label: 'Date', fmt: r => fmtDate(r.date)}, {label: 'Bet', key: 'bet'},
-      {label: 'Book', key: 'book'}, {label: 'Price', num: true, key: 'price'},
+      {label: 'Final score', key: 'score'}, {label: 'Book', key: 'book'}, {label: 'Price', num: true, key: 'price'},
       {label: 'Stake', num: true, fmt: r => money(r.stake)},
       {label: 'Result', key: 'status', cls: r => r.status === 'won' ? 'won' : r.status === 'lost' ? 'lost' : ''},
       {label: 'Profit', num: true, fmt: r => r.profit === null ? '' : signedMoney(r.profit),

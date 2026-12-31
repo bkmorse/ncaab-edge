@@ -46,6 +46,18 @@ def _bet_label(r, names):
     return '%s %+g' % (team, float(r['line']))
 
 
+def _score(r):
+    """Final score from the bet team's side ('70-120'); parlays list each leg's."""
+    if r.get('kind') == 'parlay':
+        legs = json.loads(r['legs'] or '[]')
+        return ', '.join(_score(leg) or '-' for leg in legs) if any(
+            _score(leg) for leg in legs) else ''
+    tp, op = r.get('team_pts'), r.get('opp_pts')
+    if tp in (None, '') or op in (None, ''):
+        return ''
+    return '%d-%d' % (int(float(tp)), int(float(op)))
+
+
 def bet_data(rows, names):
     """Cumulative profit by date and the recent-bets table."""
     settled = sorted((r for r in rows if r['status'] in ('won', 'lost', 'push')),
@@ -61,7 +73,8 @@ def bet_data(rows, names):
     lost = sum(r['status'] == 'lost' for r in settled)
     staked = sum(float(r['stake'] or 0) for r in settled)
     clvs = [float(r['clv']) for r in settled if r.get('clv')]
-    recent = [{'date': r['game_date'], 'bet': _bet_label(r, names), 'book': r['book'],
+    recent = [{'date': r['game_date'], 'bet': _bet_label(r, names), 'score': _score(r),
+               'book': r['book'],
                'price': '%+d' % float(r['price']) if r['price'] else '',
                'stake': float(r['stake'] or 0), 'status': r['status'],
                'profit': float(r['profit']) if r.get('profit') else None,

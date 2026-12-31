@@ -73,3 +73,13 @@ def test_recommendations_section():
     assert d['bet']['l'] == 1 and d['skipped']['w'] == 1
     assert 'recent' not in d
     assert '/*DATA*/' not in dashboard.render({'x': 1})
+
+
+def test_final_score_column():
+    import json
+    from ncaab_edge import dashboard
+    assert dashboard._score({'team_pts': '70', 'opp_pts': '120'}) == '70-120'
+    assert dashboard._score({'team_pts': '', 'opp_pts': ''}) == ''
+    legs = [{'team_pts': 70, 'opp_pts': 120}, {'team_pts': 41, 'opp_pts': 97}]
+    assert dashboard._score({'kind': 'parlay', 'legs': json.dumps(legs)}) == '70-120, 41-97'
+    assert dashboard._score({'kind': 'parlay', 'legs': json.dumps([{}, {}])}) == ''
