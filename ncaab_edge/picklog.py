@@ -279,3 +279,59 @@ def day_report(day, rows=None):
         lines.append('All picks so far: %d-%d, %+.2f units' % (total['w'], total['l'],
                                                               total['units']))
     return lines
+
+
+JUDGE_AFTER = 100   # graded picks before the record says much
+
+
+def _win_counts(rows):
+    """(wins, [P(k wins) for k = 0..n]) for graded picks, if each pick's claimed
+    win chance were right."""
+    graded = [r for r in rows if r['status'] in ('won', 'lost')]
+    dist = [1.0]
+    for p in (float(r['prob']) for r in graded):
+        dist = [(dist[k] if k < len(dist) else 0) * (1 - p) +
+                (dist[k - 1] * p if k else 0) for k in range(len(dist) + 1)]
+    return sum(r['status'] == 'won' for r in graded), dist
+
+
+def chance_at_most(rows):
+    """Chance of this few wins or fewer, if the claimed win chances were right."""
+    wins, dist = _win_counts(rows)
+    return sum(dist[:wins + 1])
+
+
+def chance_at_least(rows):
+    """Chance of this many wins or more, if the claimed win chances were right."""
+    wins, dist = _win_counts(rows)
+    return sum(dist[wins:])
+
+
+def _odds(p):
+    return 'about 1 time in {:,}'.format(int(round(1 / p, -1 if p < 0.1 else 0))) \
+        if p < 0.5 else 'more often than not'
+
+
+def verdict(rows):
+    """One line on whether there are enough results to judge, and if so,
+    whether the picks are winning as often as claimed."""
+    s = summarize(rows)
+    n = s['n']
+    if not n:
+        return []
+    if n < JUDGE_AFTER:
+        if s['win'] < s['exp_win']:
+            return ['Too early to judge: %d of %d graded picks. A record this bad or worse '
+                    'happens %s even when the claimed odds are right, so watch closing line '
+                    'value for now.' % (n, JUDGE_AFTER, _odds(chance_at_most(rows)))]
+        return ['Too early to judge: %d of %d graded picks. Winning more than claimed this '
+                'early is mostly luck too; watch closing line value for now.'
+                % (n, JUDGE_AFTER)]
+    if chance_at_most(rows) < 0.025:
+        word = 'WORSE than claimed, beyond what luck explains: time to rethink the picks.'
+    elif chance_at_least(rows) < 0.025:
+        word = 'better than claimed, beyond what luck explains.'
+    else:
+        word = 'in line with the claimed rate (the gap is within normal luck).'
+    return ['%d graded picks: won %.1f%% vs %.1f%% claimed, %+.1f units. That is %s'
+            % (n, 100 * s['win'], 100 * s['exp_win'], s['units'], word)]

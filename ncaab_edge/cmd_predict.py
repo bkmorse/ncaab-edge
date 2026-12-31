@@ -558,6 +558,8 @@ def cmd_picklog(args, pred=None):
     s = picklog.summarize(rows)
     print('Recommendations: %d picks, %s to %s (%d still open)\n' % (
         len(rows), min(r['game_date'] for r in rows), max(r['game_date'] for r in rows), s['open']))
+    for t in picklog.verdict(rows):
+        print(textwrap.fill(t, 96) + '\n')
     head = '%-22s %-9s %-15s %-9s %-8s %-8s %-9s %s'
     print(head % ('', 'Record', 'Win % (95%)', 'Expected', 'Units', 'ROI', 'Stakes', 'CLV'))
 

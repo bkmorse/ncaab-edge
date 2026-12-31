@@ -116,3 +116,17 @@ def test_day_report():
     from ncaab_edge import alert
     assert alert._short_result(lines) == 'Yesterday 1-1, -0.09u. '
     assert picklog.day_report(date(2026, 12, 28), rows) == []
+
+
+def test_verdict_and_luck_odds():
+    import pytest
+    lost = [_graded(i, 'spread', 'A', 'lost', '-1', prob='0.5') for i in range(3)]
+    assert picklog.chance_at_most(lost) == pytest.approx(0.125)       # 0-3 on coin flips
+    assert 'about 1 time in 8' in picklog.verdict(lost)[0]
+    assert picklog.verdict(lost)[0].startswith('Too early to judge: 3 of 100')
+    many = [_graded(i, 'spread', 'A', 'won' if i % 2 else 'lost', '0.909' if i % 2 else '-1',
+                    prob='0.5') for i in range(120)]
+    assert 'in line with the claimed rate' in picklog.verdict(many)[0]
+    bad = [dict(r, status='lost', units='-1') if int(r['id']) % 3 else r for r in many]
+    assert 'WORSE than claimed' in picklog.verdict(bad)[0]
+    assert picklog.verdict([]) == []

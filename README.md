@@ -167,6 +167,12 @@ stakes, closing line value, and the win rate the tool claimed next to the
 real one. It also breaks results down by market, by where the pick came from
 and by estimated EV, and lists the latest picks.
 
+Until 100 picks are graded, `picklog` says it's too early to judge and how
+often a record that bad (or worse) happens by luck alone if the claimed win
+chances are right, worked out from each pick's own claimed chance. After
+100, it says whether the picks are winning as often as claimed, or worse or
+better beyond what luck explains.
+
 Picks are matched to your bet log automatically (same game, market and side,
 singles or parlay legs), so `picklog` compares the picks you bet with the ones
 you skipped, and shows whether your price was better, the same or worse than
