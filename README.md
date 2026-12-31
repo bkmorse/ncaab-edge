@@ -85,6 +85,7 @@ abbreviations, names or slugs, such as `fsu`, `"florida state"` or `PUR`. In
 ncaab picks                       # top 5 bets today (spreads and moneylines), sized
 ncaab picks -n 10 --date 2026-12-30 --min-edge 4
 ncaab picks --type spread         # one kind of bet only: spread, ml (moneyline) or ou (over/under)
+ncaab picks --locks               # only the most reliable kinds: spreads under 20, moneylines +250 or shorter
 ncaab daily                       # every D1 game today: pick, spread, win %, lines
 ncaab daily --value               # only games where model and line differ by 3+ pts
 ncaab matchup fsu syracuse        # one game: verdict first, then prediction, lines, players
@@ -304,6 +305,13 @@ ncaab picks --refresh-odds        # fetch fresh FanDuel/BetOnline odds (3 credit
 9. **Betting.** Every retrain backtests all three markets against six seasons
    of lines, by edge size. `picks`, `daily` and `matchup` use those win
    rates and each book's price to estimate expected profit.
+
+`picks --locks` keeps only the kinds of pick that held up best: spreads under
+20 points (bigger spreads covered about 50% on seasons the model hadn't seen)
+and moneylines at +250 or shorter (long shots lose most of the time on a thin
+backtest edge). The rest are listed under "Left out" with the reason; when a
+game has both, its lock is shown instead of the other bet. "Lock" is a name,
+not a promise: these still lose about 45% of the time.
 
 `picks` requires a 3+ point edge on spreads and a backtested win rate of at
 least 53%, so a generous price alone can't make a pick. It leaves out picks

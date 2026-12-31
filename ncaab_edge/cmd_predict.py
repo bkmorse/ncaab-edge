@@ -105,15 +105,15 @@ def cmd_picks(args, pred):
                else tuple(args.market or slate.DEFAULT_MARKETS))
     print_picks(pred, day, args.n, markets=markets, min_spread=args.min_edge,
                 min_total=args.min_total_edge, min_ml=args.min_ml_ev,
-                include_flagged=args.include_flagged)
+                include_flagged=args.include_flagged, locks=getattr(args, 'locks', False))
 
 
 def pick_list(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=False,
-              quiet=False, **thresholds):
+              quiet=False, locks=False, **thresholds):
     """(picks, skipped-with-warnings, all candidates, sizing, evaluated games)."""
     games = slate.evaluate(pred, day, quiet=quiet)
     sizing = settings.status()
-    cands = slate.candidates(pred, games, sizing, markets, **thresholds)
+    cands = slate.candidates(pred, games, sizing, markets, locks=locks, **thresholds)
     picks = [c for c in cands if not c['major']][:n]
     if len(picks) < n and include_flagged:
         picks += [c for c in cands if c['major']][:n - len(picks)]
@@ -129,18 +129,20 @@ TYPE_HEADING = {('spread',): 'SPREAD BETS', ('ml',): 'MONEYLINE BETS',
 
 def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=False,
                 min_spread=slate.MIN_SPREAD_EDGE, min_total=slate.MIN_TOTAL_EDGE,
-                min_ml=slate.MIN_ML_EV, source='picks'):
+                min_ml=slate.MIN_ML_EV, source='picks', locks=False):
     """The picks screen: a summary table, then why each pick, what was left
     out and the commands to log them. Returns the picks."""
     from .cmd_matchup import bold, dim, heading
     picks, skipped, cands, sizing, games = pick_list(
         pred, day, n, markets, include_flagged, min_spread=min_spread,
-        min_total=min_total, min_ml=min_ml, quiet=True)
+        min_total=min_total, min_ml=min_ml, quiet=True, locks=locks)
     picklog.record(picks, source)   # the recommendations log (`ncaab picklog`)
     if not games:
         print('No upcoming D1 games with data on %s.' % day)
         return picks
     what = TYPE_HEADING.get(tuple(markets), 'BETS')
+    if locks:
+        what = 'LOCKS' if what == 'BETS' else what.replace('BETS', 'LOCKS')
     print(bold('TOP %d %s · %s' % (n, what, day.strftime('%a %b %-d'))) +
           '   %d bet%s qualify' % (len(cands), '' if len(cands) == 1 else 's'))
     if not picks and tuple(markets) == ('total',):
@@ -149,7 +151,8 @@ def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=F
               'against closing totals.\n`--min-total-edge` lowers the edge needed, not that '
               'rule.' % (100 * slate.MIN_RATE))
     elif not picks:
-        print('\nNothing qualifies. Lines may not be posted yet, or no edge is big enough.')
+        print('\nNothing qualifies%s. Lines may not be posted yet, or no edge is big enough.'
+              % (' as a lock' if locks else ''))
     else:
         _pick_table(picks, sizing, bold, dim)
         heading('Why')
@@ -165,7 +168,8 @@ def print_picks(pred, day, n=5, markets=slate.DEFAULT_MARKETS, include_flagged=F
         w = max(len(c['label'].split(' (')[0]) for c in skipped[:5])
         for c in skipped[:5]:
             why = '; '.join(_short_flag(f) for f in c['flags']
-                            if 'AGAINST' in f or 'depends' in f or f.startswith('early season'))
+                            if 'AGAINST' in f or 'depends' in f or f.startswith('early season')
+                            or f.startswith('not a lock'))
             print('  %-*s  %5s  %-11s EV %+5.1f%%   %s' % (
                 w, c['label'].split(' (')[0], fmt_price(c['price']), _book(c['book']),
                 100 * c['ev'], why))

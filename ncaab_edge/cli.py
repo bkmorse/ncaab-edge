@@ -112,6 +112,9 @@ def main(argv=None):
     pk.add_argument('--min-ml-ev', type=float, default=MIN_ML_EV,
                     help='Minimum moneyline expected return, e.g. 0.03 = 3%%%% '
                     '(default %g)' % MIN_ML_EV)
+    pk.add_argument('--locks', action='store_true',
+                    help='Only the most reliable kinds of pick: spreads under 20 points and '
+                    'moneylines at +250 or shorter (the rest are listed as left out)')
     pk.add_argument('--include-flagged', action='store_true',
                     help='Fill the list with picks that have warning signs if needed')
     bt = sub.add_parser('bet', help='Log a bet, e.g. bet "FSU +2" --price -109 '

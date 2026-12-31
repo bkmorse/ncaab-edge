@@ -51,3 +51,31 @@ def test_picks_type_option(monkeypatch):
                        (['picks', '--type', 'spread'], ('spread',))):
         cli.main(argv + ['--no-update'])
         assert seen['markets'] == want
+
+
+def test_lock_rules():
+    from ncaab_edge import slate
+    p = _pick()                                        # Rice +24.5: a big spread
+    assert slate.lock_reason(p).startswith('not a lock: spread of 20+')
+    p['g']['spread']['line'] = -9.5
+    assert slate.lock_reason(p) is None
+    ml = dict(p, market='ml', price=385)
+    assert slate.lock_reason(ml).startswith('not a lock: long shot')
+    assert slate.lock_reason(dict(ml, price=240)) is None
+    assert slate.lock_reason(dict(ml, price=-150)) is None
+    marked = [dict(ml, flags=[], major=False)]
+    slate._mark_locks(marked)
+    slate._mark_locks(marked)                          # applied twice: one reason
+    assert marked[0]['major'] and len(marked[0]['flags']) == 1
+
+
+def test_locks_option_reaches_picks(monkeypatch):
+    from ncaab_edge import cli
+    seen = {}
+    monkeypatch.setattr(cli, 'Predictor', lambda **k: None)
+    monkeypatch.setattr(cmd_predict, 'print_picks',
+                        lambda pred, day, n, markets, **k: seen.update(k))
+    cli.main(['picks', '--locks', '--no-update'])
+    assert seen['locks'] is True
+    cli.main(['picks', '--no-update'])
+    assert seen['locks'] is False

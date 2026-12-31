@@ -97,6 +97,32 @@ def evaluate(pred, day, log=True, fetch_odds=True, quiet=False):
 
 EARLY_MONTHS = (11, 12)
 
+# `picks --locks`: only the most reliable kinds of pick. Spreads of 20+ points
+# covered about 50% on seasons the model hadn't seen, and long-shot moneylines
+# lose most of the time on a thin backtest edge.
+LOCK_MAX_SPREAD = 20.0
+LOCK_MAX_ML_PRICE = 250
+
+
+def _mark_locks(picks):
+    """Hold back picks that aren't locks, with the reason (once each)."""
+    for c in picks:
+        why = lock_reason(c)
+        if why and not (c['flags'] and c['flags'][0].startswith('not a lock')):
+            c['flags'] = [why] + c['flags']
+            c['major'] = True
+
+
+def lock_reason(c):
+    """Why a pick isn't a lock (None if it is)."""
+    if c['market'] == 'spread' and abs(c['g']['spread']['line']) >= LOCK_MAX_SPREAD:
+        return 'not a lock: spread of %d+ points' % LOCK_MAX_SPREAD
+    if c['market'] == 'ml' and c['price'] > LOCK_MAX_ML_PRICE:
+        return 'not a lock: long shot (longer than +%d)' % LOCK_MAX_ML_PRICE
+    if c['market'] == 'total':
+        return 'not a lock: over/unders showed no edge in backtests'
+    return None
+
 
 def early_backup_flag(g):
     """Warning (holds the pick back) for a November-December game rated by the
@@ -222,12 +248,15 @@ DEFAULT_MARKETS = ('spread', 'ml')
 
 
 def candidates(pred, games, sizing, markets=DEFAULT_MARKETS,
-               min_spread=MIN_SPREAD_EDGE, min_total=MIN_TOTAL_EDGE, min_ml=MIN_ML_EV):
+               min_spread=MIN_SPREAD_EDGE, min_total=MIN_TOTAL_EDGE, min_ml=MIN_ML_EV,
+               locks=False):
     """Bets worth considering, each a dict with market, label, price, book,
     ev, prob, stake, flags, major and a `bet` command to log it.
 
     A spread and a moneyline on the same game are near-duplicates, so only
     the better of the two is kept; a total on the same game is separate.
+    With ``locks``, picks that aren't locks (see lock_reason) are held back
+    with the reason, and a game's lock is preferred over its non-lock.
     """
     out = []
     for g in games:
@@ -269,6 +298,8 @@ def candidates(pred, games, sizing, markets=DEFAULT_MARKETS,
                            100 * (g['win_prob'] if b['side'] == 'home' else 1 - g['win_prob']),
                            100 * b['break_even']),
                 'team': team})
+        if locks:
+            _mark_locks(per_game)
         if len(per_game) > 1:   # spread and moneyline: keep the better one
             per_game = [max(per_game, key=lambda c: (not c['major'], c['ev']))]
         if 'total' in markets and qualifies(g, 'total', min_total=min_total):
@@ -288,6 +319,8 @@ def candidates(pred, games, sizing, markets=DEFAULT_MARKETS,
                        % (g['total'], b['line'], b['edge'], 100 * b['rate'],
                           100 * b['break_even']),
                 'team': g['hname']})
+        if locks:
+            _mark_locks(per_game)   # the total, added above
         out += per_game
     for c in out:
         c['stake'], c['stake_pct'] = stake_for(c['prob'], c['price'], sizing)
